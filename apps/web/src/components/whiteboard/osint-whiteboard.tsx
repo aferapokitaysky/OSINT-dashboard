@@ -312,7 +312,6 @@ export function OsintWhiteboard({
   const [connectNewFromId, setConnectNewFromId] = useState<string | null>(null);
   const [newValue, setNewValue] = useState('');
   const [newKind, setNewKind] = useState<EntityKind>('DOMAIN');
-  const [autoEnrich, setAutoEnrich] = useState(true);
   const [drawerTab, setDrawerTab] = useState<'none' | 'evidence' | 'timeline'>('none');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -534,10 +533,6 @@ export function OsintWhiteboard({
       const kind = override?.kind ?? newKind;
       if (!trimmed) throw new Error('Введите значение индикатора');
       const created = await api.addEntity(investigation.id, { kind, value: trimmed });
-      if (autoEnrich) {
-        setEnrichingIds((prev) => ({ ...prev, [created.entity.id]: true }));
-        await api.enrich(created.entity.id).catch(() => null);
-      }
       return {
         created,
         pos: override?.pos ?? addTargetPos,
@@ -576,12 +571,6 @@ export function OsintWhiteboard({
       queryClient.invalidateQueries({ queryKey: ['graph', investigation.id] });
       queryClient.invalidateQueries({ queryKey: ['case-entities', investigation.id] });
       queryClient.invalidateQueries({ queryKey: ['timeline', investigation.id] });
-      if (autoEnrich) {
-        setTimeout(() => {
-          onRefresh();
-          setEnrichingIds((prev) => ({ ...prev, [created.entity.id]: false }));
-        }, 2800);
-      }
     },
   });
 
@@ -2922,10 +2911,6 @@ export function OsintWhiteboard({
                   Провести стрелку от выделенного блока к новому
                 </label>
               )}
-              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer pt-0.5">
-                <input type="checkbox" checked={autoEnrich} onChange={(e) => setAutoEnrich(e.target.checked)} className="rounded border-white/20 accent-[#5b8def]" />
-                Сразу запустить OSINT-проверку и создать карточки результатов
-              </label>
               {addEntityMut.isError && (
                 <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
                   {addEntityMut.error instanceof Error ? addEntityMut.error.message : 'Ошибка добавления'}
