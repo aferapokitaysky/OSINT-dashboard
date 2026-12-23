@@ -54,6 +54,29 @@ export class EvidenceService {
     return { evidenceId: evidence.id, jobId: job.id };
   }
 
+  async listByInvestigation(investigationId: string, user: SessionUser) {
+    const allowed = await this.accessControl.canAccessInvestigation(user, investigationId);
+    if (!allowed) {
+      throw new ForbiddenException('Access denied to this investigation');
+    }
+
+    const rows = await this.prisma.evidence.findMany({
+      where: { investigationId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        fileAnalysis: true,
+        uploader: { select: { displayName: true } },
+      },
+    });
+
+    const items = rows.map(({ fileAnalysis, ...ev }) => ({
+      ...ev,
+      analysis: fileAnalysis ?? undefined,
+    }));
+
+    return { items, nextCursor: null, total: items.length };
+  }
+
   async findOne(id: string, user: SessionUser) {
     const evidence = await this.prisma.evidence.findUnique({
       where: { id },

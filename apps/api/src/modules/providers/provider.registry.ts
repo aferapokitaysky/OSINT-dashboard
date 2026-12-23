@@ -7,6 +7,13 @@ import { VirusTotalProvider } from './integrations/virustotal.provider';
 import { AbuseIpDbProvider } from './integrations/abuseipdb.provider';
 import { WhoisProvider } from './integrations/whois.provider';
 import { DnsProvider } from './integrations/dns.provider';
+import { CryptoBlockchainProvider } from './integrations/crypto-blockchain.provider';
+import { IpGeoProvider } from './integrations/ip-geo.provider';
+import { CrtShProvider } from './integrations/crtsh.provider';
+import { UsernameOsintProvider } from './integrations/username-osint.provider';
+import { WaybackProvider } from './integrations/wayback.provider';
+import { HttpHeadersProvider } from './integrations/http-headers.provider';
+import { EmailIntelProvider } from './integrations/email-intel.provider';
 import { EntityKind } from '@osint/types';
 
 @Injectable()
@@ -30,6 +37,13 @@ export class ProviderRegistry implements OnModuleInit {
     }));
     this.register(new WhoisProvider());
     this.register(new DnsProvider());
+    this.register(new CryptoBlockchainProvider());
+    this.register(new IpGeoProvider());
+    this.register(new CrtShProvider());
+    this.register(new UsernameOsintProvider());
+    this.register(new WaybackProvider());
+    this.register(new HttpHeadersProvider());
+    this.register(new EmailIntelProvider());
   }
 
   private register(provider: BaseProvider) {

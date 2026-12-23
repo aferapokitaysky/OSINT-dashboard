@@ -12,10 +12,10 @@ COPY apps/web/package.json apps/web/package.json
 RUN pnpm install --frozen-lockfile
 
 FROM deps AS build
-ARG PUBLIC_API_URL
-ARG PUBLIC_WS_URL
-ENV NEXT_PUBLIC_API_URL=$PUBLIC_API_URL
-ENV NEXT_PUBLIC_WS_URL=$PUBLIC_WS_URL
+ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_WS_URL
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL
 COPY packages packages
 COPY apps/web apps/web
 RUN pnpm --filter @osint/types run build

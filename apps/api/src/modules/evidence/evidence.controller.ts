@@ -25,6 +25,13 @@ import { Request } from 'express';
 export class InvestigationEvidenceController {
   constructor(private readonly evidenceService: EvidenceService) {}
 
+  @Get(':id/evidence')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.VIEWER)
+  @ApiOperation({ summary: 'List evidence attached to this investigation' })
+  listByInvestigation(@Param('id') investigationId: string, @Req() req: Request) {
+    return this.evidenceService.listByInvestigation(investigationId, req.user as any);
+  }
+
   @Post(':id/evidence/files')
   @Roles(Role.ADMIN, Role.ANALYST)
   @ApiConsumes('multipart/form-data')

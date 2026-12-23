@@ -6,5 +6,10 @@
 **/*.tsbuildinfo
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
 OSINT-dashboard-frontend
+index.css
+index.js
+main.js

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, UseGuards, Req, UsePipes } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Req, UsePipes } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { InvestigationsService } from './investigations.service';
 import { GraphService } from './graph.service';
@@ -61,6 +61,24 @@ export class InvestigationsController {
     return this.investigationsService.findOne(id, req.user as any);
   }
 
+  @Patch(':id')
+  @Roles(Role.ADMIN, Role.ANALYST)
+  @ApiOperation({ summary: 'Update investigation title, description, tags, or status' })
+  update(
+    @Param('id') id: string,
+    @Body() body: { title?: string; description?: string; tags?: string[]; status?: string },
+    @Req() req: Request,
+  ) {
+    return this.investigationsService.update(id, body, req.user as any);
+  }
+
+  @Delete(':id')
+  @Roles(Role.ADMIN, Role.ANALYST)
+  @ApiOperation({ summary: 'Delete an investigation' })
+  remove(@Param('id') id: string, @Req() req: Request) {
+    return this.investigationsService.remove(id, req.user as any);
+  }
+
   @Post(':id/entities')
   @Roles(Role.ADMIN, Role.ANALYST)
   @ApiOperation({ summary: 'Normalize/create and attach an entity to this investigation' })
@@ -78,5 +96,19 @@ export class InvestigationsController {
   @ApiOperation({ summary: 'List entities attached to this investigation' })
   listEntities(@Param('id') id: string, @Req() req: Request) {
     return this.investigationsService.listEntities(id, req.user as any);
+  }
+
+  @Delete(':id/entities/:entityId')
+  @Roles(Role.ADMIN, Role.ANALYST)
+  @ApiOperation({ summary: 'Detach an entity from this investigation' })
+  detachEntity(@Param('id') id: string, @Param('entityId') entityId: string, @Req() req: Request) {
+    return this.investigationsService.detachEntity(id, entityId, req.user as any);
+  }
+
+  @Get(':id/timeline')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.VIEWER)
+  @ApiOperation({ summary: 'Get chronological timeline of events for this investigation' })
+  getTimeline(@Param('id') id: string, @Req() req: Request) {
+    return this.investigationsService.getTimeline(id, req.user as any);
   }
 }

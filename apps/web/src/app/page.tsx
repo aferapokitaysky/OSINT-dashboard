@@ -1,18 +1,237 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Database, FolderSearch, Radar } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Clock3, Plus } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useAuth } from '@/components/providers';
+import { getAllFolders } from '@/lib/folders';
+import { BoardCard } from '@/components/dashboard/board-card';
 import { EmptyState, QueryError, Skeleton } from '@/components/ui/primitives';
 
+type CounterTab = 'entities' | 'findings' | 'evidence' | 'alerts';
+
 export default function Home() {
-  const investigations = useQuery({ queryKey: ['investigations'], queryFn: () => api.investigations('?limit=6') });
+  const router = useRouter();
+  const client = useQueryClient();
+  const { session } = useAuth();
+  const [counterTab, setCounterTab] = useState<CounterTab>('entities');
+
+  const investigations = useQuery({ queryKey: ['investigations'], queryFn: () => api.investigations() });
+  const entities = useQuery({ queryKey: ['entities'], queryFn: () => api.entities() });
+  const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
+
+  const createQuickBoard = useMutation({
+    mutationFn: () => {
+      const n = (investigations.data?.items.length ?? 0) + 1;
+      return api.createInvestigation({ title: `Интерактивная доска №${n}` });
+    },
+    onSuccess: (created) => {
+      client.invalidateQueries({ queryKey: ['investigations'] });
+      router.push(`/investigations/${created.id}`);
+    },
+  });
+
   const items = investigations.data?.items ?? [];
-  const totals = items.reduce((acc, item) => ({ entities: acc.entities + item.counts.entities, findings: acc.findings + item.counts.findings, alerts: acc.alerts + item.counts.alerts }), { entities: 0, findings: 0, alerts: 0 });
-  const metrics = [{ label: 'Open cases', value: items.filter(x => !['CLOSED', 'ARCHIVED'].includes(x.status)).length, icon: FolderSearch }, { label: 'Entities in view', value: totals.entities, icon: Database }, { label: 'Findings to triage', value: totals.findings, icon: Radar }];
-  return <div className="animate-fade-up space-y-8 pb-12"><section className="border-b border-white/10 pb-9"><div className="flex flex-wrap items-center justify-between gap-4"><p className="eyebrow">Operations desk / active workspace</p><span className="font-mono text-[10px] uppercase tracking-wider text-brand-gray-200">Evidence-led · access controlled</span></div><div className="mt-6 flex flex-col justify-between gap-7 md:flex-row md:items-end"><div><h1 className="title-serif text-4xl leading-[.95] md:text-6xl">Know the source.<br />Keep the chain.</h1><p className="mt-5 max-w-xl text-sm leading-6 text-brand-gray-200">Public-source research, provenance and case context in one disciplined workspace.</p></div><Link href="/intelligence" className="inline-flex items-center justify-center gap-2 border border-amber-300 bg-amber-300 px-5 py-3 text-[11px] font-bold uppercase tracking-[.12em] text-[#101817] transition hover:bg-amber-200">New query <ArrowRight className="h-4 w-4" /></Link></div></section>
-    <section className="grid gap-px overflow-hidden border border-white/10 bg-white/10 md:grid-cols-3">{metrics.map(({ label, value, icon: Icon }) => <div key={label} className="bg-[#162020] p-6"><Icon className="h-5 w-5 text-amber-200"/><p className="mt-8 font-mono text-4xl">{investigations.isLoading ? '—' : value}</p><p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-brand-gray-200">{label}</p></div>)}</section>
-    <section className="glass-panel p-6 md:p-8"><div className="flex items-end justify-between border-b border-white/10 pb-5"><div><p className="eyebrow">Recent work</p><h2 className="title-serif mt-1 text-3xl">Investigations</h2></div><Link href="/investigations" className="text-[11px] font-bold uppercase tracking-wider text-amber-200 hover:text-amber-100">View all →</Link></div>{investigations.isLoading && <div className="mt-7 space-y-3">{[1,2,3].map(x => <Skeleton key={x} className="h-20"/>)}</div>}{investigations.isError && <div className="mt-7"><QueryError error={investigations.error}/></div>}{!investigations.isLoading && !investigations.isError && !items.length && <div className="mt-7"><EmptyState title="No investigations yet" description="Create a case first, then start gathering intelligence within its context." action={<Link href="/investigations" className="text-xs font-bold uppercase tracking-widest underline">Create investigation</Link>}/></div>}{items.length > 0 && <div className="mt-3 divide-y divide-white/10">{items.map(item => <Link href={`/investigations/${item.id}`} key={item.id} className="group flex items-center justify-between gap-4 py-5 transition hover:bg-black/10"><div><p className="text-sm font-medium group-hover:text-amber-100">{item.title}</p><p className="mt-1 font-mono text-[11px] text-brand-gray-200">{item.counts.entities} entities · {item.counts.findings} findings · updated {new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date(item.updatedAt))}</p></div><ArrowRight className="h-4 w-4 text-brand-gray-200 transition group-hover:translate-x-1 group-hover:text-amber-200"/></Link>)}</div>}</section>
-  </div>;
+  const folders = useMemo(() => getAllFolders(items), [items]);
+  const totals = useMemo(
+    () =>
+      items.reduce(
+        (acc, item) => ({
+          entities: acc.entities + item.counts.entities,
+          findings: acc.findings + item.counts.findings,
+          evidence: acc.evidence + item.counts.evidence,
+          alerts: acc.alerts + item.counts.alerts,
+        }),
+        { entities: 0, findings: 0, evidence: 0, alerts: 0 },
+      ),
+    [items],
+  );
+
+  // Donut breakdown: IP/Domains/URLs vs other entities
+  const donut = useMemo(() => {
+    const list = entities.data?.items ?? [];
+    const netCount = list.filter((e) => ['IP', 'DOMAIN', 'URL', 'ASN'].includes(e.kind)).length;
+    const otherCount = list.length - netCount;
+    const total = Math.max(1, list.length);
+    const circ = 2 * Math.PI * 26;
+    const netDash = (netCount / total) * circ;
+    return { netCount, otherCount, total: list.length, circ, netDash };
+  }, [entities.data]);
+
+  const counterValue = totals[counterTab];
+  const counterLabelMap: Record<CounterTab, string> = {
+    entities: 'карточек',
+    findings: 'находок',
+    evidence: 'файлов',
+    alerts: 'алертов',
+  };
+
+  return (
+    <div className="mx-auto max-w-[1400px] animate-fade-up space-y-6 pb-12">
+      {/* Greeting Header (matches Screenshot 1) */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-white">
+          Привет, {session?.name || session?.email?.split('@')[0] || 'Admin'}
+        </h1>
+        <button
+          type="button"
+          disabled={createQuickBoard.isPending}
+          onClick={() => createQuickBoard.mutate()}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#6c8cd5] px-4 py-2 text-xs font-semibold text-white shadow-md shadow-[#6c8cd5]/20 transition hover:bg-[#7d9ce0] disabled:opacity-50"
+        >
+          <Plus className="h-3.5 w-3.5" /> Создать доску
+        </button>
+      </div>
+
+      {/* 3 Top Widgets Row (matches Screenshot 1) */}
+      <section className="grid gap-4 lg:grid-cols-[1.55fr_0.9fr_0.95fr]">
+        {/* Widget 1: Активность по кейсам */}
+        <div className="glass-panel flex min-h-[168px] flex-col p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-zinc-500">Активность по кейсам</span>
+            <Link href="/logs" className="text-[11px] text-[#98aee2] hover:text-white">
+              Открыть журнал
+            </Link>
+          </div>
+          <div className="mt-3 flex-1">
+            {activity.isLoading ? (
+              <div className="space-y-2">
+                <Skeleton className="h-6" />
+                <Skeleton className="h-6" />
+              </div>
+            ) : !activity.data?.items.length ? (
+              <div className="flex h-full flex-col items-center justify-center text-center">
+                <p className="text-xs text-zinc-500">Пока нет событий активности.</p>
+                <Link href="/investigations" className="mt-1 text-xs text-[#6c8cd5] hover:underline">
+                  Открыть доски
+                </Link>
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.05]">
+                {activity.data.items.slice(0, 4).map((ev) => (
+                  <div key={ev.id} className="flex items-center justify-between gap-3 py-1.5 text-xs">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Clock3 className="h-3 w-3 shrink-0 text-zinc-500" />
+                      <span className="truncate text-zinc-300">{ev.action.replaceAll('.', ' · ')}</span>
+                      <span className="truncate text-[11px] text-zinc-500">{ev.actor?.displayName || 'System'}</span>
+                    </div>
+                    <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                      {new Date(ev.createdAt).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Widget 2: Счётчик with pill tabs */}
+        <div className="glass-panel flex min-h-[168px] flex-col justify-between p-4">
+          <span className="text-[11px] font-medium text-zinc-500">Счётчик</span>
+          <div className="my-2">
+            <p className="font-mono text-3xl font-semibold text-white">
+              {investigations.isLoading ? '—' : counterValue}
+            </p>
+            <p className="mt-0.5 text-[11px] text-zinc-500">
+              {counterLabelMap[counterTab]} · {items.length} досок
+            </p>
+          </div>
+          <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#141416] p-1">
+            {(
+              [
+                ['entities', 'Карточки'],
+                ['findings', 'Находки'],
+                ['evidence', 'Файлы'],
+                ['alerts', 'Алерты'],
+              ] as Array<[CounterTab, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setCounterTab(key)}
+                className={`rounded-md py-1 text-[10.5px] transition ${
+                  counterTab === key ? 'bg-[#27272c] text-white font-medium' : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Widget 3: Что на досках (Donut Chart) */}
+        <div className="glass-panel flex min-h-[168px] flex-col justify-between p-4">
+          <span className="text-[11px] font-medium text-zinc-500">Что на досках</span>
+          <div className="flex items-center gap-5 py-1">
+            <svg width="72" height="72" viewBox="0 0 72 72" className="shrink-0 -rotate-90">
+              <circle cx="36" cy="36" r="26" fill="none" stroke="#3f3f46" strokeWidth="8" />
+              {donut.total > 0 && (
+                <circle
+                  cx="36"
+                  cy="36"
+                  r="26"
+                  fill="none"
+                  stroke="#fbbf24"
+                  strokeWidth="8"
+                  strokeDasharray={`${donut.netDash} ${donut.circ}`}
+                  strokeLinecap="round"
+                />
+              )}
+            </svg>
+            <div className="flex-1 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-zinc-400">
+                  <span className="h-2 w-2 rounded-full bg-amber-400" /> Сайты и IP
+                </span>
+                <span className="font-mono text-zinc-200">{donut.netCount}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-zinc-400">
+                  <span className="h-2 w-2 rounded-full bg-zinc-500" /> Прочее / Текст
+                </span>
+                <span className="font-mono text-zinc-200">{donut.otherCount}</span>
+              </div>
+            </div>
+          </div>
+          <div className="text-[10.5px] text-zinc-500">Всего сущностей: {donut.total}</div>
+        </div>
+      </section>
+
+      {/* Недавние доски */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-zinc-200">Недавние доски</h2>
+          <Link href="/investigations" className="text-xs text-zinc-400 transition hover:text-white">
+            Открыть все ›
+          </Link>
+        </div>
+
+        {investigations.isLoading && (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[1, 2, 3, 4].map((x) => (
+              <Skeleton key={x} className="h-44" />
+            ))}
+          </div>
+        )}
+        {investigations.isError && <QueryError error={investigations.error} />}
+        {!investigations.isLoading && !investigations.isError && items.length === 0 && (
+          <EmptyState
+            title="Пока нет досок"
+            description="Нажмите «Создать доску», чтобы начать первое OSINT-расследование."
+          />
+        )}
+
+        {items.length > 0 && (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {items.slice(0, 8).map((item) => (
+              <BoardCard key={item.id} item={item} folders={folders} />
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
 }

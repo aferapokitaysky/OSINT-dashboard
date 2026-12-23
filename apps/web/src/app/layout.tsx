@@ -4,8 +4,8 @@ import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
 import { Providers } from "@/components/providers";
 
 export const metadata: Metadata = {
-  title: "OSINT Intelligence Platform",
-  description: "Advanced intelligence workspace and entity enrichment pipeline",
+  title: "Whiteboard OSINT — интерактивная доска для расследований",
+  description: "Бесконечная OSINT-доска: карточки, связи, проверка IP, доменов, email и граф расследований.",
 };
 
 export default function RootLayout({
@@ -14,9 +14,17 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className="antialiased font-mono">
-        <Providers><DashboardLayout>{children}</DashboardLayout></Providers>
+    <html lang="ru" className="dark">
+      <body className="antialiased">
+        <Providers>
+          <DashboardLayout>{children}</DashboardLayout>
+        </Providers>
+        <svg width="0" height="0" style={{ position: "absolute", overflow: "hidden" }} aria-hidden="true">
+          <filter id="lg-edge-distort" x="-20%" y="-20%" width="140%" height="140%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="7" result="lg-noise" />
+            <feDisplacementMap in="SourceGraphic" in2="lg-noise" scale="26" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+        </svg>
       </body>
     </html>
   );
