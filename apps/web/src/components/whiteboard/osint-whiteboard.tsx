@@ -50,6 +50,7 @@ import {
   Signal,
   Boxes,
   Database,
+  FileText,
 } from 'lucide-react';
 import {
   api,
@@ -209,6 +210,9 @@ export function OsintWhiteboard({
   const [iocModalOpen, setIocModalOpen] = useState(false);
   const [iocRawText, setIocRawText] = useState('');
   const [iocBusy, setIocBusy] = useState(false);
+  const fileIntelInputRef = useRef<HTMLInputElement>(null);
+  const [fileIntelTargetPos, setFileIntelTargetPos] = useState<{ x: number; y: number } | null>(null);
+  const [fileDragOver, setFileDragOver] = useState(false);
 
   // Undo / Redo stacks
   const [past, setPast] = useState<BoardSnapshot[]>([]);
@@ -1192,6 +1196,61 @@ export function OsintWhiteboard({
     containerRef.current?.setPointerCapture(e.pointerId);
   }
 
+  async function handleFileIntelUpload(file: File, pos?: { x: number; y: number }) {
+    if (file.size > 10 * 1024 * 1024) {
+      setStatusBanner('Файл больше 10 МБ — выберите файл поменьше.');
+      setTimeout(() => setStatusBanner(null), 3500);
+      return;
+    }
+    setStatusBanner(`Анализ метаданных: ${file.name}…`);
+    try {
+      const report = await api.analyzeFileMetadata(investigation.id, file);
+      const basePos = pos ?? { x: Math.round((-pan.x + 360) / zoom), y: Math.round((-pan.y + 220) / zoom) };
+      const noteId = `file-${Date.now()}`;
+      const metaLines = Object.entries(report.metadata).map(([k, v]) => `${k}: ${v}`);
+      const bodyLines = [
+        `Формат: ${report.format} · ${(report.sizeBytes / 1024).toFixed(1)} КБ`,
+        `SHA-256: ${report.sha256}`,
+        `MD5: ${report.md5}`,
+        ...(metaLines.length ? ['', ...metaLines] : ['', 'EXIF/документ-метаданные не обнаружены']),
+      ];
+      const newNote: BoardNote = {
+        id: noteId,
+        title: `Файл: ${report.filename}`,
+        text: bodyLines.join('\n'),
+        x: basePos.x,
+        y: basePos.y,
+        color: report.gps ? 'emerald' : 'slate',
+      };
+      pushHistory();
+      const nextNotes = [...notes, newNote];
+      const nextPositions = { ...positions, [noteId]: basePos };
+      let nextMaps = maps;
+      let nextEdges = manualEdges;
+
+      if (report.gps) {
+        const mapId = `map-exif-${Date.now()}`;
+        const mapPos = { x: basePos.x + 320, y: basePos.y };
+        nextMaps = [...maps, { id: mapId, label: `${report.filename} (GPS EXIF)`, lat: report.gps.lat, lng: report.gps.lng, x: mapPos.x, y: mapPos.y }];
+        nextPositions[mapId] = mapPos;
+        nextEdges = addUniqueEdge(manualEdges, { id: `me-${Date.now()}`, source: noteId, target: mapId, relation: 'gps_exif' });
+      }
+
+      setNotes(nextNotes);
+      setMaps(nextMaps);
+      setManualEdges(nextEdges);
+      setPositions(nextPositions);
+      setSelectedIds([noteId]);
+      saveImmediately({ notes: nextNotes, maps: nextMaps, manualEdges: nextEdges, positions: nextPositions });
+      onRefresh();
+      setStatusBanner(report.gps ? `EXIF + GPS (${report.gps.lat}, ${report.gps.lng}) добавлены на доску` : `Метаданные ${report.filename} извлечены`);
+      setTimeout(() => setStatusBanner(null), 3500);
+    } catch (err) {
+      setStatusBanner(`Ошибка анализа файла: ${(err as Error).message}`);
+      setTimeout(() => setStatusBanner(null), 4000);
+    }
+  }
+
   function renderHandles(id: string) {
     return (
       <>
@@ -1351,6 +1410,19 @@ export function OsintWhiteboard({
         </div>
       )}
 
+      {/* Hidden file input for EXIF / PDF / Office OSINT */}
+      <input
+        ref={fileIntelInputRef}
+        type="file"
+        className="hidden"
+        accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.pptx,image/jpeg,image/png,application/pdf"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleFileIntelUpload(file, fileIntelTargetPos ?? undefined);
+          e.target.value = '';
+        }}
+      />
+
       {/* Infinite Dot-Grid Canvas */}
       <div
         ref={containerRef}
@@ -1359,7 +1431,23 @@ export function OsintWhiteboard({
         onPointerUp={onCanvasPointerUp}
         onContextMenu={onCanvasContextMenu}
         onDoubleClick={onCanvasDoubleClick}
-        className={`relative h-full w-full ${liquidGlass ? 'wb-liquid-bg' : ''} ${isMoving ? 'wb-moving' : ''} ${
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            if (!fileDragOver) setFileDragOver(true);
+          }
+        }}
+        onDragLeave={() => setFileDragOver(false)}
+        onDrop={(e) => {
+          const file = e.dataTransfer?.files?.[0];
+          setFileDragOver(false);
+          if (file) {
+            e.preventDefault();
+            const world = screenToWorld(e.clientX, e.clientY);
+            void handleFileIntelUpload(file, world);
+          }
+        }}
+        className={`relative h-full w-full ${fileDragOver ? 'ring-2 ring-inset ring-[#6c8cd5]' : ''} ${liquidGlass ? 'wb-liquid-bg' : ''} ${isMoving ? 'wb-moving' : ''} ${
           effectiveTool === 'pan'
             ? 'cursor-grab active:cursor-grabbing'
             : effectiveTool === 'connect' || connectingFrom || dragConnect || effectiveTool === 'draw'
@@ -1940,6 +2028,12 @@ export function OsintWhiteboard({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 transition hover:bg-white/10"
               >
                 <Database className="h-3.5 w-3.5 text-zinc-400" /> Извлечь IOC из текста…
+              </button>
+              <button
+                onClick={() => { setFileIntelTargetPos({ x: contextMenu.worldX, y: contextMenu.worldY }); setContextMenu(null); fileIntelInputRef.current?.click(); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 transition hover:bg-white/10"
+              >
+                <FileText className="h-3.5 w-3.5 text-zinc-400" /> Метаданные файла (EXIF/PDF)…
               </button>
               <button
                 onClick={() => { void pasteFromClipboard({ x: contextMenu.worldX, y: contextMenu.worldY }); setContextMenu(null); }}

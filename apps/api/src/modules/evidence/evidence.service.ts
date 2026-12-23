@@ -4,6 +4,7 @@ import { Queue } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlService } from '../../common/access-control.service';
 import { SessionUser } from '@osint/types';
+import { extractFileIntel } from './file-metadata.util';
 
 @Injectable()
 export class EvidenceService {
@@ -52,6 +53,64 @@ export class EvidenceService {
     });
 
     return { evidenceId: evidence.id, jobId: job.id };
+  }
+
+  async analyzeFileIntel(investigationId: string, file: Express.Multer.File, user: SessionUser) {
+    const allowed = await this.accessControl.canAccessInvestigation(user, investigationId);
+    if (!allowed) {
+      throw new ForbiddenException('Access denied to this investigation');
+    }
+
+    const report = extractFileIntel(file.buffer, file.originalname, file.mimetype || 'application/octet-stream');
+
+    // Upsert SHA-256 HASH entity and link to investigation
+    const entity = await this.prisma.entity.upsert({
+      where: { kind_normalized: { kind: 'HASH', normalized: report.sha256 } },
+      create: {
+        kind: 'HASH',
+        value: report.sha256,
+        normalized: report.sha256,
+        attributes: {
+          filename: report.filename,
+          format: report.format,
+          md5: report.md5,
+          sizeBytes: report.sizeBytes,
+          ...report.metadata,
+        },
+      },
+      update: {
+        attributes: {
+          filename: report.filename,
+          format: report.format,
+          md5: report.md5,
+          sizeBytes: report.sizeBytes,
+          ...report.metadata,
+        },
+      },
+    });
+
+    await this.prisma.investigationEntity.upsert({
+      where: { investigationId_entityId: { investigationId, entityId: entity.id } },
+      create: { investigationId, entityId: entity.id },
+      update: {},
+    });
+
+    await this.prisma.activityLog.create({
+      data: {
+        actorId: user.id,
+        action: 'evidence.file_intel',
+        targetType: 'Investigation',
+        targetId: investigationId,
+        metadata: {
+          filename: report.filename,
+          format: report.format,
+          sha256: report.sha256,
+          hasGps: Boolean(report.gps),
+        },
+      },
+    });
+
+    return { ...report, entityId: entity.id };
   }
 
   async listByInvestigation(investigationId: string, user: SessionUser) {

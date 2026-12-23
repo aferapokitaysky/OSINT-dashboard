@@ -10,6 +10,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -46,6 +47,22 @@ export class InvestigationEvidenceController {
       throw new BadRequestException('No file uploaded (expected multipart field "file")');
     }
     return this.evidenceService.uploadFile(investigationId, file, req.user as any);
+  }
+
+  @Post(':id/file-intel')
+  @Roles(Role.ADMIN, Role.ANALYST)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Synchronous OSINT file metadata extraction (EXIF/GPS/PDF/Office/SHA-256)' })
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }))
+  async analyzeFileIntel(
+    @Param('id') investigationId: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req: Request,
+  ) {
+    if (!file || !file.buffer) {
+      throw new BadRequestException('No file uploaded (expected multipart field "file")');
+    }
+    return this.evidenceService.analyzeFileIntel(investigationId, file, req.user as any);
   }
 }
 

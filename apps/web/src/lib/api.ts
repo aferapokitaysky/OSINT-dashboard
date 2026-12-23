@@ -51,6 +51,17 @@ export interface ActiveSession {
   createdAt: string;
   expiresAt: string;
 }
+export interface FileIntelReport {
+  filename: string;
+  sizeBytes: number;
+  mimeType: string;
+  format: 'JPEG' | 'PNG' | 'PDF' | 'OFFICE_XML' | 'UNKNOWN';
+  sha256: string;
+  md5: string;
+  metadata: Record<string, string | number>;
+  gps?: { lat: number; lng: number; altitude?: number };
+  entityId: string;
+}
 export interface InvestigationGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -191,6 +202,7 @@ export const api = {
   providers: () => request<Provider[]>('/providers'),
   evidence: (investigationId: string) => request<Paginated<Evidence>>(`/investigations/${investigationId}/evidence`),
   uploadEvidence: (investigationId: string, file: File) => { const form = new FormData(); form.append('file', file); return request<Evidence>(`/investigations/${investigationId}/evidence/files`, { method: 'POST', body: form }); },
+  analyzeFileMetadata: (investigationId: string, file: File) => { const form = new FormData(); form.append('file', file); return request<FileIntelReport>(`/investigations/${investigationId}/file-intel`, { method: 'POST', body: form }); },
   activity: () => request<Paginated<ActivityLog>>('/activity'),
 };
 
