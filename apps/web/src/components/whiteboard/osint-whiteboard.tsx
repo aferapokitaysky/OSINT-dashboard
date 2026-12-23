@@ -56,7 +56,11 @@ import {
   History,
   Compass,
   Network,
+  Box,
+  FileDown,
 } from 'lucide-react';
+import { Whiteboard3DModal } from './whiteboard-3d';
+import { buildMarkdownReport, buildPrintableHtmlReport, buildStix21Bundle } from './whiteboard-export';
 import {
   api,
   detectEntityKind,
@@ -232,6 +236,39 @@ export function OsintWhiteboard({
   const [highlightedPath, setHighlightedPath] = useState<{ nodeIds: string[]; edgeIds: string[] } | null>(null);
   const [pivotBusyId, setPivotBusyId] = useState<string | null>(null);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const [view3DOpen, setView3DOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [livePeers, setLivePeers] = useState(1);
+
+  // Realtime cross-tab / collaborator sync via BroadcastChannel
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel(`osint-board-${investigation.id}`);
+    const peerId = crypto.randomUUID();
+    const peers = new Set<string>([peerId]);
+    ch.postMessage({ type: 'join', peerId });
+    ch.onmessage = (ev) => {
+      const msg = ev.data as { type?: string; peerId?: string };
+      if (!msg?.peerId || msg.peerId === peerId) return;
+      if (msg.type === 'join') {
+        peers.add(msg.peerId);
+        setLivePeers(peers.size);
+        ch.postMessage({ type: 'ack', peerId });
+      } else if (msg.type === 'ack') {
+        peers.add(msg.peerId);
+        setLivePeers(peers.size);
+      } else if (msg.type === 'leave') {
+        peers.delete(msg.peerId);
+        setLivePeers(Math.max(1, peers.size));
+      } else if (msg.type === 'updated') {
+        onRefresh();
+      }
+    };
+    return () => {
+      ch.postMessage({ type: 'leave', peerId });
+      ch.close();
+    };
+  }, [investigation.id, onRefresh]);
 
   const correlationsQuery = useQuery({
     queryKey: ['correlations', investigation.id],
@@ -2453,7 +2490,19 @@ export function OsintWhiteboard({
           <button onClick={() => setSnapshotsModalOpen((v) => !v)} title="Снимки / Версии доски" className={`rounded-xl p-2 transition ${snapshotsModalOpen ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
             <History className="h-4 w-4" />
           </button>
+          <button onClick={() => setView3DOpen(true)} title="3D Граф связей" className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white">
+            <Box className="h-4 w-4" />
+          </button>
+          <button onClick={() => setExportModalOpen(true)} title="Экспорт отчёта (Markdown / PDF / STIX 2.1)" className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white">
+            <FileDown className="h-4 w-4" />
+          </button>
         </div>
+        {livePeers > 1 && (
+          <div title="Активных вкладок / участников на доске" className="liquid-glass-pill flex items-center justify-center gap-1 rounded-full px-2 py-1 font-mono text-[10px] text-emerald-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            {livePeers}
+          </div>
+        )}
 
         {/* Shortest path pill when 2 cards selected or path active */}
         {(selectedIds.length === 2 || highlightedPath) && (
@@ -2724,6 +2773,8 @@ export function OsintWhiteboard({
               <button onClick={() => { setSearchOpen(false); applyLayoutMode('radial'); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Compass className="h-3.5 w-3.5 text-[#6c8cd5]" /> Радиальная раскладка</button>
               <button onClick={() => { setSearchOpen(false); setHubMode((v) => !v); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Network className="h-3.5 w-3.5 text-[#6c8cd5]" /> Подсветка хабов центральности</button>
               <button onClick={() => { setSearchOpen(false); setSnapshotsModalOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><History className="h-3.5 w-3.5 text-[#6c8cd5]" /> Снимки / Версии доски</button>
+              <button onClick={() => { setSearchOpen(false); setView3DOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Box className="h-3.5 w-3.5 text-[#6c8cd5]" /> 3D Граф связей</button>
+              <button onClick={() => { setSearchOpen(false); setExportModalOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><FileDown className="h-3.5 w-3.5 text-[#6c8cd5]" /> Экспорт отчёта (MD / PDF / STIX)</button>
             </div>
           )}
           <div className="mt-2 max-h-52 overflow-y-auto wb-scroll space-y-1">
@@ -3026,6 +3077,95 @@ export function OsintWhiteboard({
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* 3D Interactive Graph Modal */}
+      {view3DOpen && (
+        <Whiteboard3DModal
+          nodes={graph.nodes.filter((n) => !hiddenIds.includes(n.id))}
+          edges={[...graph.edges, ...manualEdges]}
+          clusters={clusters}
+          onFocusNode={(id) => focusCard(id)}
+          onClose={() => setView3DOpen(false)}
+        />
+      )}
+
+      {/* Investigation Report Export Modal (Markdown / PDF / STIX 2.1) */}
+      {exportModalOpen && (
+        <div onClick={() => setExportModalOpen(false)} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div onClick={(e) => e.stopPropagation()} className="liquid-glass-pill w-full max-w-md rounded-2xl p-5 text-zinc-200">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <FileDown className="h-4 w-4 text-[#6c8cd5]" />
+                <h3 className="text-sm font-semibold text-white">Экспорт отчёта расследования</h3>
+              </div>
+              <button onClick={() => setExportModalOpen(false)} className="text-zinc-400 hover:text-white"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="mt-4 space-y-2">
+              <button
+                onClick={() => {
+                  const md = buildMarkdownReport(investigation, graph, notes, clusters, manualEdges, cardConfidence);
+                  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${investigation.title.replace(/[^\wа-яА-ЯёЁ-]+/g, '_')}_report.md`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  setExportModalOpen(false);
+                  showToast('Markdown-отчёт скачан');
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-[#18181b] px-3.5 py-3 text-left transition hover:border-[#6c8cd5]/60 hover:bg-[#1e1e23]"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-white">Markdown Досье (.md)</div>
+                  <div className="text-[11px] text-zinc-400">Таблица IOC, сигналы риска, связи, кластеры и заметки</div>
+                </div>
+                <Download className="h-4 w-4 text-[#6c8cd5]" />
+              </button>
+
+              <button
+                onClick={() => {
+                  const html = buildPrintableHtmlReport(investigation, graph, notes, clusters, manualEdges, cardConfidence);
+                  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  window.open(url, '_blank', 'noopener,noreferrer');
+                  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                  setExportModalOpen(false);
+                  showToast('Отчёт открыт в новой вкладке для печати в PDF');
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-[#18181b] px-3.5 py-3 text-left transition hover:border-[#6c8cd5]/60 hover:bg-[#1e1e23]"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-white">Отчёт для печати / PDF (.html)</div>
+                  <div className="text-[11px] text-zinc-400">Готовый чистый макет с авто-печатью в PDF</div>
+                </div>
+                <ExternalLink className="h-4 w-4 text-[#6c8cd5]" />
+              </button>
+
+              <button
+                onClick={() => {
+                  const bundle = buildStix21Bundle(investigation, graph, manualEdges);
+                  const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/stix+json;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${investigation.title.replace(/[^\wа-яА-ЯёЁ-]+/g, '_')}_stix21.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  setExportModalOpen(false);
+                  showToast('STIX 2.1 бандл скачан');
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-[#18181b] px-3.5 py-3 text-left transition hover:border-[#6c8cd5]/60 hover:bg-[#1e1e23]"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-white">STIX 2.1 CTI Bundle (.json)</div>
+                  <div className="text-[11px] text-zinc-400">Стандарт для импорта в MISP, OpenCTI и SIEM</div>
+                </div>
+                <Download className="h-4 w-4 text-[#6c8cd5]" />
+              </button>
             </div>
           </div>
         </div>
