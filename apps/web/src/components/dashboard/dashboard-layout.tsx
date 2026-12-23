@@ -23,21 +23,25 @@ import {
   Palette,
   HelpCircle,
   Check,
+  MoreHorizontal,
+  Pencil,
 } from 'lucide-react';
 import { SettingsModal, applyUiPrefs, loadUiPrefs, type SettingsTab } from '@/components/dashboard/settings-modal';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/components/providers';
-import { api } from '@/lib/api';
+import { api, type Investigation } from '@/lib/api';
 import {
   getAllFolders,
   getBoardFolder,
   isBoardFavorite,
   loadStoredFolders,
   saveStoredFolders,
+  toggleFavoriteTag,
+  withBoardFolder,
 } from '@/lib/folders';
 
 const navItems = [
@@ -54,6 +58,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { session, ready, signOut } = useAuth();
 
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -63,6 +68,10 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const [boardsOpen, setBoardsOpen] = useState(true);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [boardMenuId, setBoardMenuId] = useState<string | null>(null);
+  const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [folderTick, setFolderTick] = useState(0);
   const [topSearch, setTopSearch] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -123,6 +132,34 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     const next = loadStoredFolders().filter((f) => f !== name);
     saveStoredFolders(next);
     if (activeFolder === name) router.push('/investigations');
+  }
+
+  const updateBoardMut = useMutation({
+    mutationFn: (payload: { id: string; title?: string; tags?: string[] }) =>
+      api.updateInvestigation(payload.id, { title: payload.title, tags: payload.tags }),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['investigations'] });
+      queryClient.invalidateQueries({ queryKey: ['investigation', vars.id] });
+    },
+  });
+
+  const deleteBoardMut = useMutation({
+    mutationFn: (id: string) => api.deleteInvestigation(id),
+    onSuccess: (_data, id) => {
+      setBoardMenuId(null);
+      setConfirmDeleteId(null);
+      queryClient.invalidateQueries({ queryKey: ['investigations'] });
+      if (pathname === `/investigations/${id}`) {
+        router.push('/investigations');
+      }
+    },
+  });
+
+  function commitBoardRename(b: Investigation) {
+    const trimmed = renameDraft.trim();
+    setRenamingBoardId(null);
+    if (!trimmed || trimmed === b.title) return;
+    updateBoardMut.mutate({ id: b.id, title: trimmed });
   }
 
   if (pathname === '/login') return <>{children}</>;
@@ -333,21 +370,164 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
                 <div className="space-y-0.5">
                   {items.slice(0, 12).map((b) => {
                     const active = pathname === `/investigations/${b.id}`;
+                    const fav = isBoardFavorite(b);
+                    const menuOpen = boardMenuId === b.id;
+                    const isRenaming = renamingBoardId === b.id;
+                    const currentFolder = getBoardFolder(b);
                     return (
-                      <Link
-                        key={b.id}
-                        href={`/investigations/${b.id}`}
-                        onClick={() => setMobileOpen(false)}
-                        className={cn(
-                          'flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] transition-colors',
-                          active
-                            ? 'bg-[#202024] text-white font-medium'
-                            : 'text-zinc-400 hover:bg-[#202024]/60 hover:text-zinc-200',
+                      <div key={b.id} className="group relative">
+                        <div
+                          className={cn(
+                            'flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] transition-colors',
+                            active || menuOpen
+                              ? 'bg-[#202024] text-white font-medium'
+                              : 'text-zinc-400 hover:bg-[#202024]/70 hover:text-zinc-100',
+                          )}
+                        >
+                          {isRenaming ? (
+                            <input
+                              autoFocus
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => commitBoardRename(b)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitBoardRename(b);
+                                if (e.key === 'Escape') setRenamingBoardId(null);
+                              }}
+                              className="w-full rounded border border-[#6c8cd5] bg-[#141416] px-1.5 py-0.5 text-xs text-white outline-none"
+                            />
+                          ) : (
+                            <>
+                              <Link
+                                href={`/investigations/${b.id}`}
+                                onClick={() => { setMobileOpen(false); setBoardMenuId(null); }}
+                                className="flex min-w-0 flex-1 items-center gap-2"
+                              >
+                                <FileText className={cn('h-3.5 w-3.5 shrink-0', active ? 'text-zinc-200' : 'text-zinc-500')} />
+                                <span className="truncate">{b.title}</span>
+                              </Link>
+                              <div className={cn('flex shrink-0 items-center gap-0.5 transition-opacity', menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')}>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    updateBoardMut.mutate({ id: b.id, tags: toggleFavoriteTag(b.tags) });
+                                  }}
+                                  title={fav ? 'Убрать из избранного' : 'В избранное'}
+                                  className={cn(
+                                    'rounded-md p-1 transition hover:bg-white/10',
+                                    fav ? 'text-amber-400' : 'text-zinc-400 hover:text-zinc-100',
+                                  )}
+                                >
+                                  <Star className={cn('h-3.5 w-3.5', fav && 'fill-amber-400')} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setConfirmDeleteId(null);
+                                    setBoardMenuId(menuOpen ? null : b.id);
+                                  }}
+                                  title="Действия с доской"
+                                  className={cn(
+                                    'rounded-md p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white',
+                                    menuOpen && 'bg-white/10 text-white',
+                                  )}
+                                >
+                                  <MoreHorizontal className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+
+                        {menuOpen && (
+                          <>
+                            <div
+                              onClick={() => { setBoardMenuId(null); setConfirmDeleteId(null); }}
+                              className="fixed inset-0 z-40"
+                            />
+                            <div className="wb-select-pop absolute left-1 right-1 top-[calc(100%+4px)] z-50 rounded-xl border border-white/[0.09] bg-[#1c1c20] p-1.5 text-xs text-zinc-200 shadow-[0_18px_40px_-10px_rgba(0,0,0,0.85)]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBoardMenuId(null);
+                                  setRenameDraft(b.title);
+                                  setRenamingBoardId(b.id);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition hover:bg-[#27272c] hover:text-white"
+                              >
+                                <Pencil className="h-3.5 w-3.5 text-zinc-400" />
+                                <span>Переименовать</span>
+                              </button>
+
+                              {folders.length > 0 && (
+                                <div className="mt-0.5 border-t border-white/[0.06] pt-1">
+                                  <div className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                                    Папка
+                                  </div>
+                                  {folders.map((folder) => {
+                                    const inFolder = currentFolder === folder;
+                                    return (
+                                      <button
+                                        key={folder}
+                                        type="button"
+                                        onClick={() => {
+                                          updateBoardMut.mutate({
+                                            id: b.id,
+                                            tags: withBoardFolder(b.tags, inFolder ? null : folder),
+                                          });
+                                          setBoardMenuId(null);
+                                        }}
+                                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition hover:bg-[#27272c]"
+                                      >
+                                        <span className="flex items-center gap-2 truncate">
+                                          <Folder className="h-3 w-3 shrink-0 text-zinc-400" />
+                                          <span className="truncate">{folder}</span>
+                                        </span>
+                                        {inFolder && <Check className="h-3 w-3 shrink-0 text-[#98aee2]" />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              <div className="my-1 h-px bg-white/[0.07]" />
+
+                              {confirmDeleteId === b.id ? (
+                                <div className="flex items-center gap-1 px-1 py-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={deleteBoardMut.isPending}
+                                    onClick={() => deleteBoardMut.mutate(b.id)}
+                                    className="flex-1 rounded-lg bg-rose-500/90 px-2 py-1.5 text-[11px] font-semibold text-white transition hover:bg-rose-500"
+                                  >
+                                    {deleteBoardMut.isPending ? 'Удаление…' : 'Подтвердить'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="rounded-lg bg-[#27272c] px-2 py-1.5 text-[11px] text-zinc-300 hover:text-white"
+                                  >
+                                    Отмена
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(b.id)}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-rose-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>Удалить</span>
+                                </button>
+                              )}
+                            </div>
+                          </>
                         )}
-                      >
-                        <FileText className={cn('h-3.5 w-3.5 shrink-0', active ? 'text-zinc-200' : 'text-zinc-500')} />
-                        <span className="truncate">{b.title}</span>
-                      </Link>
+                      </div>
                     );
                   })}
                   {items.length === 0 && (
