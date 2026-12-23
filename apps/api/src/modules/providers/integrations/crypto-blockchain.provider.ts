@@ -6,6 +6,32 @@ import {
 } from '@osint/plugin-sdk';
 import { EntityKind } from '@osint/types';
 
+const KNOWN_WALLET_LABELS: Record<string, { label: string; category: 'sanctioned' | 'mixer' | 'exchange' }> = {
+  // Public OFAC-sanctioned Tornado Cash & Ronin/Lazarus addresses
+  '0x8589427373d6d84e98730d7795d8f6f8731fda16': { label: 'Tornado Cash: Router (OFAC Sanctioned)', category: 'sanctioned' },
+  '0x722122df12d4e14e13ac3b6895a86e84145b6967': { label: 'Tornado Cash: Proxy (OFAC Sanctioned)', category: 'sanctioned' },
+  '0xd90e2f925da726b50c4ed8d0fb90ad053324f31b': { label: 'Tornado Cash: Main Router (OFAC Sanctioned)', category: 'sanctioned' },
+  '0x098b716b8aaf21512996dc57eb0615e2383e2f96': { label: 'Lazarus Group / Ronin Bridge Exploiter (OFAC)', category: 'sanctioned' },
+  // Well-known public exchange hot wallets
+  '0x28c6c06298d514db089934071355e5743bf21d60': { label: 'Binance Hot Wallet 14', category: 'exchange' },
+  '0x21a31ee1afc51d94c2efccaa2092ad1028285549': { label: 'Binance Hot Wallet 15', category: 'exchange' },
+  '0x71660c4005ba85c37ccec55d0c4493e66fe775d3': { label: 'Coinbase Hot Wallet', category: 'exchange' },
+};
+
+async function fetchUsdSpot(symbol: 'BTC' | 'ETH' | 'SOL' | 'LTC' | 'DOGE' | 'TRX'): Promise<number | null> {
+  try {
+    const res = await fetch(`https://api.coinbase.com/v2/prices/${symbol}-USD/spot`, {
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as any;
+    const n = Number(json?.data?.amount);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 function detectChain(addr: string): 'BTC' | 'ETH' | 'TRON' | 'LTC' | 'DOGE' | 'SOL' | 'UNKNOWN' {
   const v = addr.trim();
   if (/^0x[a-fA-F0-9]{40}$/.test(v)) return 'ETH';
@@ -31,11 +57,22 @@ export class CryptoBlockchainProvider extends BaseProvider {
   protected async query(ctx: ProviderRunContext): Promise<ProviderRunResult<any>> {
     const address = ctx.value.trim();
     const chain = detectChain(address);
+    const knownTag = KNOWN_WALLET_LABELS[address.toLowerCase()];
+
+    const tagSignals = knownTag
+      ? [{
+          type: knownTag.category === 'sanctioned' ? 'ofac_sanctioned_wallet' : 'known_wallet_label',
+          severity: knownTag.category === 'sanctioned' ? ('CRITICAL' as const) : ('INFO' as const),
+          score: knownTag.category === 'sanctioned' ? 10 : 1,
+          description: `Public Attribution Tag: ${knownTag.label}`,
+        }]
+      : [];
 
     if (chain === 'BTC') {
-      const [infoRes, txsRes] = await Promise.all([
+      const [infoRes, txsRes, btcUsd] = await Promise.all([
         fetch(`https://blockstream.info/api/address/${encodeURIComponent(address)}`, { signal: AbortSignal.timeout(10_000) }),
         fetch(`https://blockstream.info/api/address/${encodeURIComponent(address)}/txs`, { signal: AbortSignal.timeout(10_000) }),
+        fetchUsdSpot('BTC'),
       ]);
       if (!infoRes.ok) throw new Error(`Blockstream returned HTTP ${infoRes.status}`);
       const info = (await infoRes.json()) as any;
@@ -61,7 +98,9 @@ export class CryptoBlockchainProvider extends BaseProvider {
         data: {
           network: 'Bitcoin (BTC)',
           address,
+          attribution_tag: knownTag?.label,
           balance_btc: balanceBtc,
+          balance_usd: btcUsd ? Number((balanceBtc * btcUsd).toFixed(2)) : undefined,
           total_received_btc: Number(funded.toFixed(8)),
           total_spent_btc: Number(spent.toFixed(8)),
           tx_count: txCount,
@@ -75,12 +114,15 @@ export class CryptoBlockchainProvider extends BaseProvider {
           relation,
           confidence: 0.9,
         })),
-        riskSignals: txCount > 0 ? [{
-          type: 'crypto_activity',
-          severity: balanceBtc >= 1 ? ('MEDIUM' as const) : ('INFO' as const),
-          score: balanceBtc >= 1 ? 5 : 1,
-          description: `Bitcoin wallet active: ${txCount} txs, balance ${balanceBtc} BTC (received ${funded.toFixed(6)} BTC)`,
-        }] : [],
+        riskSignals: [
+          ...tagSignals,
+          ...(txCount > 0 ? [{
+            type: 'crypto_activity',
+            severity: balanceBtc >= 1 ? ('MEDIUM' as const) : ('INFO' as const),
+            score: balanceBtc >= 1 ? 5 : 1,
+            description: `Bitcoin wallet active: ${txCount} txs, balance ${balanceBtc} BTC${btcUsd ? ` (~$${(balanceBtc * btcUsd).toFixed(0)})` : ''}`,
+          }] : []),
+        ],
       };
     }
 
@@ -122,6 +164,7 @@ export class CryptoBlockchainProvider extends BaseProvider {
         data: {
           network: 'Ethereum (ETH)',
           address,
+          attribution_tag: knownTag?.label,
           balance_eth: ethBalance,
           balance_usd: usdPrice ? Number((ethBalance * usdPrice).toFixed(2)) : undefined,
           tx_count: info.countTxs ?? 0,
@@ -136,12 +179,15 @@ export class CryptoBlockchainProvider extends BaseProvider {
           relation,
           confidence: 0.9,
         })),
-        riskSignals: (info.countTxs ?? 0) > 0 ? [{
-          type: 'crypto_activity',
-          severity: ethBalance >= 5 ? ('MEDIUM' as const) : ('INFO' as const),
-          score: ethBalance >= 5 ? 5 : 1,
-          description: `Ethereum wallet active: ${info.countTxs} txs, ${ethBalance} ETH${tokens.length ? ` · Tokens: ${tokens.slice(0, 4).join(', ')}` : ''}`,
-        }] : [],
+        riskSignals: [
+          ...tagSignals,
+          ...((info.countTxs ?? 0) > 0 ? [{
+            type: 'crypto_activity',
+            severity: ethBalance >= 5 ? ('MEDIUM' as const) : ('INFO' as const),
+            score: ethBalance >= 5 ? 5 : 1,
+            description: `Ethereum wallet active: ${info.countTxs} txs, ${ethBalance} ETH${tokens.length ? ` · Tokens: ${tokens.slice(0, 4).join(', ')}` : ''}`,
+          }] : []),
+        ],
       };
     }
 

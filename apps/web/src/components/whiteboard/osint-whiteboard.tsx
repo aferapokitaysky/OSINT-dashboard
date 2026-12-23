@@ -98,10 +98,12 @@ import {
   draftBezierFromHandle,
   extractCoords,
   extractIocsFromText,
+  findFreeSpot,
   findShortestPath,
   flattenEntries,
   hitTestCard,
   rectsIntersect,
+  resolvePositionsWithoutOverlap,
   strokeToSvgPath,
   type CardGeometry,
   type ExtractedIoc,
@@ -311,7 +313,6 @@ export function OsintWhiteboard({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [notifications, setNotifications] = useState<Array<{ id: string; text: string; tone: 'info' | 'loading' | 'success' | 'error' }>>([]);
-  const [liquidGlass, setLiquidGlass] = useState<boolean>(false);
   const [isMoving, setIsMoving] = useState<boolean>(false);
   const [rawJsonCards, setRawJsonCards] = useState<Record<string, boolean>>({});
   const [showMinimap, setShowMinimap] = useState<boolean>(true);
@@ -340,6 +341,12 @@ export function OsintWhiteboard({
   } | null>(null);
   const marqueeRef = useRef<{ startX: number; startY: number; additive: boolean; baseSelection: string[] } | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const primarySelectedId = selectedIds.length === 1 ? selectedIds[0] : null;
@@ -500,9 +507,10 @@ export function OsintWhiteboard({
 
   const allMaps = useMemo(() => [...autoMaps, ...maps.filter((m) => !hiddenIds.includes(m.id))], [autoMaps, maps, hiddenIds]);
 
-  // Deterministic 3-column fallback layout
+  // Collision-free layout resolver: preserves user-placed/tidied cards & places new blocks cleanly
   const resolvedPositions = useMemo(() => {
-    const fallback = computeAutoLayout({
+    return resolvePositionsWithoutOverlap({
+      savedPositions: positions,
       nodes: graph.nodes,
       edges: graph.edges,
       resultCards,
@@ -510,7 +518,6 @@ export function OsintWhiteboard({
       notes,
       hiddenIds,
     });
-    return { ...fallback, ...positions };
   }, [positions, graph.nodes, graph.edges, hiddenIds, resultCards, allMaps, notes]);
 
   // Geometry map for Bezier anchors, hit-testing & marquee
@@ -579,27 +586,31 @@ export function OsintWhiteboard({
       pushHistory();
       const rect = containerRef.current?.getBoundingClientRect();
       const fromGeom = fromId ? geometries[fromId] : undefined;
-      const targetX = pos
+      const desiredX = pos
         ? pos.x - 122
         : fromGeom
           ? fromGeom.x + fromGeom.w + 90
           : rect
             ? (rect.width / 2 - pan.x) / zoom - 122
             : 260;
-      const targetY = pos
+      const desiredY = pos
         ? pos.y - 32
         : fromGeom
           ? fromGeom.y
           : rect
             ? (rect.height / 2 - pan.y) / zoom - 32
             : 200;
+      const spot = pos
+        ? { x: desiredX, y: desiredY }
+        : findFreeSpot({ x: desiredX, y: desiredY }, 244, 64, Object.values(geometries), 22, 3);
 
-      const nextPos = { ...resolvedPositions, [created.entity.id]: { x: targetX, y: targetY } };
+      const nextPos = { ...resolvedPositions, [created.entity.id]: spot };
       const nextEdges = fromId ? addUniqueEdge(manualEdges, fromId, created.entity.id, 'linked') : manualEdges;
       setPositions(nextPos);
       setManualEdges(nextEdges);
       setSelectedIds([created.entity.id]);
       scheduleSave({ positions: nextPos, manualEdges: nextEdges });
+      pushNotification(`Добавлена карточка ${created.entity.kind}: ${created.entity.value}`, 'success', 2800);
       setNewValue('');
       setAddTargetPos(null);
       setConnectNewFromId(null);
@@ -620,6 +631,15 @@ export function OsintWhiteboard({
     },
   });
 
+  const pluralRu = (n: number, one: string, few: string, many: string) => {
+    const abs = Math.abs(n) % 100;
+    const mod10 = abs % 10;
+    if (abs > 10 && abs < 20) return many;
+    if (mod10 === 1) return one;
+    if (mod10 >= 2 && mod10 <= 4) return few;
+    return many;
+  };
+
   const triggerEnrich = useCallback(async (entityIds: string[], specificProviders?: string[]) => {
     const valid = entityIds.filter((id) => graph.nodes.some((n) => n.id === id));
     if (valid.length === 0) return;
@@ -628,6 +648,17 @@ export function OsintWhiteboard({
       valid.forEach((id) => { next[id] = true; });
       return next;
     });
+
+    // Snapshot counts before enrichment to report exact delta
+    const beforeResMap = new Map<string, string>();
+    for (const n of graph.nodes) {
+      for (const r of n.results ?? []) {
+        beforeResMap.set(r.id, r.fetchedAt ?? '');
+      }
+    }
+    const beforeNodeIds = new Set(graph.nodes.map((n) => n.id));
+    const beforeEdgeCount = graph.edges.length;
+
     const label = specificProviders?.length ? specificProviders.join(', ') : `все провайдеры (${valid.length})`;
     const loadingId = pushNotification(`Проверка: ${label}…`, 'loading', 0);
     try {
@@ -657,15 +688,71 @@ export function OsintWhiteboard({
         );
       }
 
+      // Fetch fresh graph to compute exact discovered records, fields, nodes & edges
+      let fresh: InvestigationGraph | null = null;
+      try {
+        fresh = await api.graph(investigation.id);
+        queryClient.setQueryData(['graph', investigation.id], fresh);
+      } catch {
+        // fallback to standard invalidation
+      }
       onRefresh();
       dismissNotification(loadingId);
-      pushNotification(
-        anyFailed
-          ? `Проверка (${label}) завершена с предупреждениями`
-          : `Готово: ${label} — результаты обновлены на доске`,
-        anyFailed ? 'error' : 'success',
-        3800,
-      );
+
+      if (fresh) {
+        const touchedResults: ProviderResult[] = [];
+        for (const n of fresh.nodes) {
+          for (const r of n.results ?? []) {
+            const prevTs = beforeResMap.get(r.id);
+            if (prevTs === undefined || (r.fetchedAt && r.fetchedAt !== prevTs)) {
+              touchedResults.push(r);
+            }
+          }
+        }
+        const okResults = touchedResults.filter((r) => {
+          if (r.status !== 'OK') return false;
+          const d = (r.data ?? {}) as Record<string, unknown>;
+          if (d.found === false || d.foundCount === 0 || d.totalFound === 0 || d.listedCount === 0) return false;
+          return flattenEntries(d).length > 0;
+        });
+        const totalFields = okResults.reduce((sum, r) => sum + flattenEntries(r.data).length, 0);
+        const newNodesCount = fresh.nodes.filter((n) => !beforeNodeIds.has(n.id)).length;
+        const newEdgesCount = Math.max(0, fresh.edges.length - beforeEdgeCount);
+
+        if (okResults.length === 0 && newNodesCount === 0) {
+          pushNotification(
+            anyFailed
+              ? `«${label}»: завершено с ошибками, данных не найдено (0)`
+              : `«${label}»: ничего не найдено (0 записей)`,
+            anyFailed ? 'error' : 'info',
+            4500,
+          );
+        } else {
+          const parts: string[] = [];
+          if (okResults.length > 0) {
+            parts.push(`найдено ${okResults.length} ${pluralRu(okResults.length, 'запись', 'записи', 'записей')} (${totalFields} ${pluralRu(totalFields, 'поле', 'поля', 'полей')})`);
+          }
+          if (newNodesCount > 0) {
+            parts.push(`+${newNodesCount} ${pluralRu(newNodesCount, 'карточка', 'карточки', 'карточек')}`);
+          }
+          if (newEdgesCount > 0) {
+            parts.push(`+${newEdgesCount} ${pluralRu(newEdgesCount, 'связь', 'связи', 'связей')}`);
+          }
+          pushNotification(
+            `«${label}»: ${parts.join(', ')}`,
+            anyFailed ? 'info' : 'success',
+            4800,
+          );
+        }
+      } else {
+        pushNotification(
+          anyFailed
+            ? `Проверка (${label}) завершена с предупреждениями`
+            : `Готово: ${label} — результаты обновлены на доске`,
+          anyFailed ? 'error' : 'success',
+          3800,
+        );
+      }
     } catch {
       dismissNotification(loadingId);
       pushNotification(`Ошибка запуска проверки (${label})`, 'error', 4000);
@@ -676,7 +763,7 @@ export function OsintWhiteboard({
         return next;
       });
     }
-  }, [graph.nodes, onRefresh, pushNotification, dismissNotification]);
+  }, [graph.nodes, graph.edges.length, investigation.id, queryClient, onRefresh, pushNotification, dismissNotification]);
 
   const setConfidenceForCards = useCallback((ids: string[], level: number) => {
     if (ids.length === 0) return;
@@ -715,8 +802,11 @@ export function OsintWhiteboard({
     const id = `note-${crypto.randomUUID().slice(0, 8)}`;
     const nearGeom = nearId ? geometries[nearId] : undefined;
     const rect = containerRef.current?.getBoundingClientRect();
-    const x = atPos ? atPos.x - 128 : nearGeom ? nearGeom.x + nearGeom.w + 90 : rect ? (rect.width / 2 - pan.x) / zoom - 128 : 320;
-    const y = atPos ? atPos.y - 30 : nearGeom ? nearGeom.y - 10 : rect ? (rect.height / 2 - pan.y) / zoom - 74 : 220;
+    const desiredX = atPos ? atPos.x - 128 : nearGeom ? nearGeom.x + nearGeom.w + 90 : rect ? (rect.width / 2 - pan.x) / zoom - 128 : 320;
+    const desiredY = atPos ? atPos.y - 30 : nearGeom ? nearGeom.y - 10 : rect ? (rect.height / 2 - pan.y) / zoom - 74 : 220;
+    const { x, y } = atPos
+      ? { x: desiredX, y: desiredY }
+      : findFreeSpot({ x: desiredX, y: desiredY }, 256, 148, Object.values(geometries), 22, 3);
     const note: BoardNote = { id, title: 'Заметка', body: '', x, y };
     const nextNotes = [...notes, note];
     const nextPos = { ...resolvedPositions, [id]: { x, y } };
@@ -733,8 +823,11 @@ export function OsintWhiteboard({
     const id = `umap-${crypto.randomUUID().slice(0, 8)}`;
     const nearGeom = nearId ? geometries[nearId] : undefined;
     const rect = containerRef.current?.getBoundingClientRect();
-    const x = atPos ? atPos.x - 150 : nearGeom ? nearGeom.x + nearGeom.w + 90 : rect ? (rect.width / 2 - pan.x) / zoom - 150 : 420;
-    const y = atPos ? atPos.y - 40 : nearGeom ? nearGeom.y : rect ? (rect.height / 2 - pan.y) / zoom - 91 : 260;
+    const desiredX = atPos ? atPos.x - 150 : nearGeom ? nearGeom.x + nearGeom.w + 90 : rect ? (rect.width / 2 - pan.x) / zoom - 150 : 420;
+    const desiredY = atPos ? atPos.y - 40 : nearGeom ? nearGeom.y : rect ? (rect.height / 2 - pan.y) / zoom - 91 : 260;
+    const { x, y } = atPos
+      ? { x: desiredX, y: desiredY }
+      : findFreeSpot({ x: desiredX, y: desiredY }, 300, 182, Object.values(geometries), 22, 2);
     const mapCard: BoardMapCard = { id, label: 'Amsterdam, Netherlands', lat: 52.3676, lon: 4.9041, x, y, sourceNodeId: nearId };
     const nextMaps = [...maps, mapCard];
     const nextPos = { ...resolvedPositions, [id]: { x, y } };
@@ -1338,10 +1431,11 @@ export function OsintWhiteboard({
       showToast('Файл больше 10 МБ — выберите файл поменьше.');
       return;
     }
-    showToast(`Анализ метаданных: ${file.name}…`);
+    const loadingId = pushNotification(`Анализ файла: ${file.name}…`, 'loading', 0);
     try {
       const report = await api.analyzeFileMetadata(investigation.id, file);
-      const basePos = pos ?? { x: Math.round((-pan.x + 360) / zoom), y: Math.round((-pan.y + 220) / zoom) };
+      const rawPos = pos ?? { x: Math.round((-pan.x + 360) / zoom), y: Math.round((-pan.y + 220) / zoom) };
+      const basePos = pos ? rawPos : findFreeSpot(rawPos, 256, 148, Object.values(geometries), 22, 3);
       const noteId = `file-${Date.now()}`;
       const metaLines = Object.entries(report.metadata).map(([k, v]) => `${k}: ${v}`);
       const isImage = report.format === 'JPEG' || report.format === 'PNG';
@@ -1390,22 +1484,64 @@ export function OsintWhiteboard({
       setSelectedIds([noteId]);
       void saveImmediately({ notes: nextNotes, maps: nextMaps, manualEdges: nextEdges, positions: nextPositions });
       onRefresh();
-      showToast(report.gps ? `EXIF + GPS (${report.gps.lat}, ${report.gps.lng}) добавлены на доску` : `Метаданные ${report.filename} извлечены`);
+      dismissNotification(loadingId);
+      if (report.gps) {
+        pushNotification(
+          `Файл «${report.filename}»: найдено ${metaLines.length} метаданных + GPS (${report.gps.lat.toFixed(4)}, ${report.gps.lng.toFixed(4)})`,
+          'success',
+          4500,
+        );
+      } else if (metaLines.length > 0) {
+        pushNotification(
+          `Файл «${report.filename}»: найдено ${metaLines.length} ${pluralRu(metaLines.length, 'поле', 'поля', 'полей')} метаданных`,
+          'success',
+          4000,
+        );
+      } else {
+        pushNotification(`Файл «${report.filename}»: EXIF/метаданные не найдены (0), добавлены хеши`, 'info', 4000);
+      }
     } catch (err) {
-      showToast(`Ошибка анализа файла: ${(err as Error).message}`);
+      dismissNotification(loadingId);
+      pushNotification(`Ошибка анализа файла: ${(err as Error).message}`, 'error', 4000);
     }
   }
 
   async function runPivot(entityId: string) {
     setPivotBusyId(entityId);
-    showToast('Запуск Pivot Playbook (глубокий скан)…');
+    const beforeResCount = graph.nodes.reduce((s, n) => s + (n.results?.length ?? 0), 0);
+    const beforeNodeCount = graph.nodes.length;
+    const loadingId = pushNotification('Pivot Playbook: глубокий скан узла и связей…', 'loading', 0);
     try {
       const res = await api.runPivotPlaybook(investigation.id, entityId);
-      showToast(`Pivot Playbook: запущено обогащение для ${res.queuedCount} узлов`);
-      setTimeout(() => onRefresh(), 2500);
-      setTimeout(() => onRefresh(), 6500);
+      await new Promise((r) => setTimeout(r, 3200));
+      let fresh: InvestigationGraph | null = null;
+      try {
+        fresh = await api.graph(investigation.id);
+        queryClient.setQueryData(['graph', investigation.id], fresh);
+      } catch {
+        // fallback
+      }
+      onRefresh();
+      dismissNotification(loadingId);
+      if (fresh) {
+        const addedRes = Math.max(0, fresh.nodes.reduce((s, n) => s + (n.results?.length ?? 0), 0) - beforeResCount);
+        const addedNodes = Math.max(0, fresh.nodes.length - beforeNodeCount);
+        if (addedRes === 0 && addedNodes === 0) {
+          pushNotification(`Pivot Playbook (${res.queuedCount} узлов): новых записей пока не найдено (0)`, 'info', 4200);
+        } else {
+          pushNotification(
+            `Pivot Playbook: найдено +${addedRes} ${pluralRu(addedRes, 'запись', 'записи', 'записей')}, +${addedNodes} ${pluralRu(addedNodes, 'карточка', 'карточки', 'карточек')}`,
+            'success',
+            4500,
+          );
+        }
+      } else {
+        pushNotification(`Pivot Playbook: запущено обогащение для ${res.queuedCount} узлов`, 'success', 3800);
+      }
+      setTimeout(() => onRefresh(), 3500);
     } catch (err) {
-      showToast(`Ошибка Pivot: ${(err as Error).message}`);
+      dismissNotification(loadingId);
+      pushNotification(`Ошибка Pivot: ${(err as Error).message}`, 'error', 4000);
     } finally {
       setPivotBusyId(null);
     }
@@ -1427,12 +1563,64 @@ export function OsintWhiteboard({
     return set;
   }, [focusMode, selectedIds, selectedSet, allEdges]);
 
-  const isCardDimmed = (id: string, kind?: EntityKind, riskScore?: number) => {
-    if (focusedNeighborhood && !focusedNeighborhood.has(id)) return true;
-    if (kindFilter === 'ALL') return false;
-    if (kindFilter === 'RISK') return (riskScore ?? 0) <= 0;
-    return kind !== kindFilter;
-  };
+  const nodeMatchesKindFilter = useCallback(
+    (node: { kind: EntityKind; riskScore?: number; findings?: unknown[] }) => {
+      if (kindFilter === 'ALL') return true;
+      if (kindFilter === 'RISK') return (node.riskScore ?? 0) > 0 || (node.findings?.length ?? 0) > 0;
+      return node.kind === kindFilter;
+    },
+    [kindFilter],
+  );
+
+  const visibleEntityNodes = useMemo(
+    () => graph.nodes.filter((n) => !hiddenIds.includes(n.id)),
+    [graph.nodes, hiddenIds],
+  );
+
+  const filterCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      ALL: visibleEntityNodes.length,
+      DOMAIN: 0,
+      IP: 0,
+      USERNAME: 0,
+      CRYPTO_WALLET: 0,
+      EMAIL: 0,
+      RISK: 0,
+    };
+    for (const n of visibleEntityNodes) {
+      if (n.kind in counts) counts[n.kind] += 1;
+      if ((n.riskScore ?? 0) > 0 || (n.findings?.length ?? 0) > 0) counts.RISK += 1;
+    }
+    return counts;
+  }, [visibleEntityNodes]);
+
+  const matchingEntityIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of visibleEntityNodes) {
+      if (nodeMatchesKindFilter(n)) set.add(n.id);
+    }
+    return set;
+  }, [visibleEntityNodes, nodeMatchesKindFilter]);
+
+  const isCardDimmed = useCallback(
+    (id: string) => {
+      if (focusedNeighborhood && !focusedNeighborhood.has(id)) return true;
+      if (kindFilter === 'ALL') return false;
+      if (matchingEntityIdSet.has(id)) return false;
+      // Keep result cards bright if their parent entity matches the active filter
+      const rc = resultCards.find((r) => r.id === id);
+      if (rc) return !matchingEntityIdSet.has(rc.entityId);
+      // Keep auto-map cards bright if their source entity or source result matches
+      const mp = allMaps.find((m) => m.id === id);
+      if (mp?.sourceNodeId) {
+        if (matchingEntityIdSet.has(mp.sourceNodeId)) return false;
+        const srcRc = resultCards.find((r) => r.id === mp.sourceNodeId);
+        if (srcRc && matchingEntityIdSet.has(srcRc.entityId)) return false;
+      }
+      return true;
+    },
+    [focusedNeighborhood, kindFilter, matchingEntityIdSet, resultCards, allMaps],
+  );
 
   function runShortestPathBetweenSelected() {
     if (selectedIds.length !== 2) return;
@@ -1459,7 +1647,8 @@ export function OsintWhiteboard({
     setPositions(nextPos);
     void saveImmediately({ positions: nextPos });
     setTimeout(() => fitToView(false), 60);
-    showToast('Доска приведена в порядок');
+    const total = Object.keys(nextPos).length;
+    pushNotification(`Доска приведена в порядок: расставлено ${total} ${pluralRu(total, 'карточка', 'карточки', 'карточек')}`, 'success', 3000);
   }
 
   function applyLayoutMode(mode: 'hierarchy' | 'radial' | 'cluster' | 'tidy') {
@@ -1605,13 +1794,6 @@ export function OsintWhiteboard({
           >
             IOC парсер
           </button>
-          <button
-            onClick={() => setLiquidGlass((v) => !v)}
-            title="Переключить тему Liquid Glass"
-            className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${liquidGlass ? 'bg-[#6c8cd5]/30 text-[#d3dcf2]' : 'text-zinc-400 hover:bg-white/[0.07] hover:text-white'}`}
-          >
-            Liquid Glass
-          </button>
           <button onClick={exportSvg} title="Экспорт схемы в SVG" className="rounded-lg px-2 py-1.5 font-mono text-[10px] text-zinc-400 transition hover:bg-white/[0.07] hover:text-white">
             SVG
           </button>
@@ -1709,7 +1891,7 @@ export function OsintWhiteboard({
             void handleFileIntelUpload(file, world);
           }
         }}
-        className={`relative h-full w-full ${fileDragOver ? 'ring-2 ring-inset ring-[#6c8cd5]' : ''} ${liquidGlass ? 'wb-liquid-bg' : ''} ${isMoving ? 'wb-moving' : ''} ${effectiveTool === 'pan'
+        className={`relative h-full w-full ${fileDragOver ? 'ring-2 ring-inset ring-[#6c8cd5]' : ''} ${isMoving ? 'wb-moving' : ''} ${effectiveTool === 'pan'
             ? 'cursor-grab active:cursor-grabbing'
             : effectiveTool === 'connect' || connectingFrom || dragConnect || effectiveTool === 'draw'
               ? 'cursor-crosshair'
@@ -1796,6 +1978,7 @@ export function OsintWhiteboard({
                   <path
                     d={d}
                     fill="none"
+                    opacity={isCardDimmed(edge.source) && isCardDimmed(edge.target) ? 0.12 : isCardDimmed(edge.source) || isCardDimmed(edge.target) ? 0.28 : 1}
                     stroke={isPathEdge ? '#fbbf24' : isHighlighted ? '#5b8def' : 'rgba(220, 224, 235, 0.34)'}
                     strokeWidth={isPathEdge ? 2.6 : isHighlighted ? 2.1 : 1.45}
                     strokeDasharray={edge.manual ? '5 4' : undefined}
@@ -1941,7 +2124,7 @@ export function OsintWhiteboard({
                   onPointerDown={(e) => startCardDrag(e, node.id)}
                   onContextMenu={(e) => onCardContextMenu(e, node.id)}
                   style={{ left: pos.x, top: pos.y, width: 244 }}
-                  className={`pointer-events-auto absolute rounded-xl px-3.5 py-2.5 cursor-move transition-opacity duration-200 ${isCardDimmed(node.id, node.kind, node.riskScore) ? 'opacity-20' : 'opacity-100'} ${accentBorder(node.id)} ${isPathNode
+                  className={`pointer-events-auto absolute rounded-xl px-3.5 py-2.5 cursor-move transition-opacity duration-200 ${isCardDimmed(node.id) ? 'opacity-20' : 'opacity-100'} ${accentBorder(node.id)} ${isPathNode
                       ? 'wb-card text-zinc-100 ring-2 ring-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.3)] z-20'
                       : isHub
                         ? 'wb-card text-zinc-100 ring-2 ring-[#6c8cd5] shadow-[0_0_20px_rgba(108,140,213,0.3)] z-20'
@@ -2063,7 +2246,7 @@ export function OsintWhiteboard({
                 onPointerDown={(e) => startCardDrag(e, rc.id)}
                 onContextMenu={(e) => onCardContextMenu(e, rc.id)}
                 style={{ left: pos.x, top: pos.y, width: 320 }}
-                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(rc.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(rc.id) ? 'ring-2 ring-[#6c8cd5] z-20' : 'z-10'
+                className={`pointer-events-auto absolute rounded-xl wb-card transition-opacity duration-200 ${isCardDimmed(rc.id) ? 'opacity-15' : 'opacity-100'} ${accentBorder(rc.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(rc.id) ? 'ring-2 ring-[#6c8cd5] z-20' : 'z-10'
                   }`}
               >
                 {selected && renderHandles(rc.id)}
@@ -2178,7 +2361,7 @@ export function OsintWhiteboard({
                 onPointerDown={(e) => startCardDrag(e, m.id)}
                 onContextMenu={(e) => onCardContextMenu(e, m.id)}
                 style={{ left: pos.x, top: pos.y, width: 300 }}
-                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(m.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(m.id) ? 'ring-2 ring-[#5b8def] z-20' : 'z-10'
+                className={`pointer-events-auto absolute rounded-xl wb-card transition-opacity duration-200 ${isCardDimmed(m.id) ? 'opacity-15' : 'opacity-100'} ${accentBorder(m.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(m.id) ? 'ring-2 ring-[#5b8def] z-20' : 'z-10'
                   }`}
               >
                 {selected && renderHandles(m.id)}
@@ -2213,7 +2396,7 @@ export function OsintWhiteboard({
                 onPointerDown={(e) => startCardDrag(e, note.id)}
                 onContextMenu={(e) => onCardContextMenu(e, note.id)}
                 style={{ left: pos.x, top: pos.y, width: 256 }}
-                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(note.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(note.id) ? 'ring-2 ring-[#5b8def] z-20' : 'z-10'
+                className={`pointer-events-auto absolute rounded-xl wb-card transition-opacity duration-200 ${isCardDimmed(note.id) ? 'opacity-15' : 'opacity-100'} ${accentBorder(note.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(note.id) ? 'ring-2 ring-[#5b8def] z-20' : 'z-10'
                   }`}
               >
                 {selected && renderHandles(note.id)}
@@ -2901,7 +3084,7 @@ export function OsintWhiteboard({
       })()}
 
       {/* Top-Left Compact Filter & Focus Bar */}
-      <div className="fixed left-4 top-20 z-30 hidden lg:left-[256px] xl:flex items-center gap-1 liquid-glass-pill rounded-full px-2 py-1 text-[11px]">
+      <div className="fixed left-4 top-20 z-30 hidden lg:left-[256px] md:flex items-center gap-1 liquid-glass-pill rounded-full px-2 py-1 text-[11px]">
         {(
           [
             ['ALL', 'Все'],
@@ -2912,18 +3095,37 @@ export function OsintWhiteboard({
             ['EMAIL', 'Email'],
             ['RISK', 'Риски'],
           ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setKindFilter(key)}
-            className={`rounded-full px-2.5 py-0.5 transition ${
-              kindFilter === key ? 'bg-[#6c8cd5] text-white font-medium' : 'text-zinc-400 hover:bg-white/10 hover:text-zinc-100'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+        ).map(([key, label]) => {
+          const count = filterCounts[key] ?? 0;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                setKindFilter(key);
+                if (key !== 'ALL') {
+                  pushNotification(
+                    count > 0
+                      ? `Фильтр «${label}»: найдено ${count} ${pluralRu(count, 'карточка', 'карточки', 'карточек')}`
+                      : `Фильтр «${label}»: ничего не найдено (0)`,
+                    count > 0 ? 'info' : 'error',
+                    2400,
+                  );
+                }
+              }}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 transition ${
+                kindFilter === key ? 'bg-[#6c8cd5] text-white font-medium' : 'text-zinc-400 hover:bg-white/10 hover:text-zinc-100'
+              }`}
+            >
+              <span>{label}</span>
+              {count > 0 && (
+                <span className={`font-mono text-[9.5px] ${kindFilter === key ? 'text-white/90' : 'text-zinc-500'}`}>
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* Top-Center Push Notifications Stack */}

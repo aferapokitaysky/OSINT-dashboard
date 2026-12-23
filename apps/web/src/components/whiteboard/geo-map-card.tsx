@@ -42,7 +42,7 @@ export function GeoMapCard({ map, onCopyCoords, onUpdateLabel, onRemove }: Props
   const coordsText = `${map.lat.toFixed(5)}, ${map.lon.toFixed(5)}`;
   const osmUrl = `https://www.openstreetmap.org/?mlat=${map.lat}&mlon=${map.lon}#map=14/${map.lat}/${map.lon}`;
 
-  // 3x3 CartoDB Dark Matter tile grid centered on the target coordinates (no API key required)
+  // 3x3 OpenStreetMap tile grid centered on the target coordinates (100% free, zero API key)
   const tiles: Array<{ key: string; url: string }> = [];
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
@@ -50,7 +50,7 @@ export function GeoMapCard({ map, onCopyCoords, onUpdateLabel, onRemove }: Props
       const ty = center.y + dy;
       tiles.push({
         key: `${tx}-${ty}`,
-        url: `https://basemaps.cartocdn.com/dark_all/${zoom}/${tx}/${ty}@2x.png`,
+        url: `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`,
       });
     }
   }
@@ -141,7 +141,10 @@ export function GeoMapCard({ map, onCopyCoords, onUpdateLabel, onRemove }: Props
               : { transform: 'scale(1.05)' }
           }
         >
-          <div className="grid grid-cols-3 grid-rows-3 w-[384px] h-[384px] shrink-0">
+          <div
+            className="grid grid-cols-3 grid-rows-3 w-[384px] h-[384px] shrink-0"
+            style={{ filter: 'invert(1) hue-rotate(180deg) brightness(0.84) contrast(1.1) saturate(0.68)' }}
+          >
             {tiles.map((t) => (
               <img
                 key={t.key}

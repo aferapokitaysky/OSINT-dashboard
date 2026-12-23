@@ -61,17 +61,15 @@ export function murmurHash3x86(data: Buffer, seed = 0): number {
 
   let k1 = 0;
   const tail = nblocks * 4;
-  switch (len & 3) {
-    case 3:
-      k1 ^= (data[tail + 2] & 0xff) << 16;
-    case 2:
-      k1 ^= (data[tail + 1] & 0xff) << 8;
-    case 1:
-      k1 ^= data[tail] & 0xff;
-      k1 = Math.imul(k1, c1);
-      k1 = (k1 << 15) | (k1 >>> 17);
-      k1 = Math.imul(k1, c2);
-      h1 ^= k1;
+  const rem = len & 3;
+  if (rem >= 3) k1 ^= (data[tail + 2] & 0xff) << 16;
+  if (rem >= 2) k1 ^= (data[tail + 1] & 0xff) << 8;
+  if (rem >= 1) {
+    k1 ^= data[tail] & 0xff;
+    k1 = Math.imul(k1, c1);
+    k1 = (k1 << 15) | (k1 >>> 17);
+    k1 = Math.imul(k1, c2);
+    h1 ^= k1;
   }
 
   h1 ^= len;

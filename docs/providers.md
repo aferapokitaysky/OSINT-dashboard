@@ -1,8 +1,8 @@
 # Каталог OSINT-провайдеров 0xDash
 
-В **0xDash** зарегистрировано **24 OSINT-провайдера**: **21 работает сразу из коробки без API-ключей** и **3 дополнительных** активируются при указании бесплатных ключей в `.env`.
+В **0xDash** зарегистрировано **33 OSINT-провайдера**: **30 работают сразу из коробки без API-ключей** и **3 дополнительных** активируются при указании бесплатных ключей в `.env`.
 
-## Бесплатные провайдеры (без API-ключей — 21 шт.)
+## Бесплатные провайдеры (без API-ключей — 30 шт.)
 
 | ID провайдера | Название | Поддерживаемые типы | Источник / механизм | Что возвращает |
 |---|---|---|---|---|
@@ -27,6 +27,15 @@
 | `github-email-leak` | GitHub Commit Email Finder | `USERNAME` | `api.github.com` (профиль + public PushEvents) | Репозитории, имена авторов и **публичные email из коммитов** (связанные `EMAIL`) |
 | `crypto-blockchain` | Crypto Explorer (BTC/ETH/TRON/SOL) | `CRYPTO_WALLET` | Blockstream, Ethplorer, TronScan, Solana RPC | Баланс, число транзакций, токены, **граф контрагентов** (связанные `CRYPTO_WALLET`) |
 | `phone-intel` | Phone Number OSINT | `PHONE` | Офлайн ITU E.164 парсер | Нормализация E.164, страна/регион, прямые ссылки Telegram / WhatsApp / Viber |
+| `favicon-hash` | Favicon Hash (`mmh3` / Shodan) | `DOMAIN`, `URL` | Прямой fetch + MurmurHash3 (SSRF-guard) | `http.favicon.hash:<mmh3>`, SHA-256 (`HASH`) и поиск клонов/фишинга |
+| `typosquat-dnstwist` | Typosquatting / Двойники (dnstwist) | `DOMAIN` | DNS-пермутации и TLD-свопы | Активные фишинговые двойники домена (связанные `DOMAIN`) |
+| `reverse-ip-otx` | Reverse IP & AlienVault OTX | `IP`, `DOMAIN` | HackerTarget + OTX API | Соседние сайты на том же IP (`DOMAIN`), passive DNS, threat pulses |
+| `js-endpoint-miner` | JS Bundle & API / Cloud Miner | `DOMAIN`, `URL` | Пассивный парсинг HTML + JS (SSRF-guard) | `/api/` роуты, S3/GCS/Azure бакеты (`URL`), Telegram-ссылки, email (`EMAIL`) |
+| `malwarebazaar-threatfox` | MalwareBazaar & ThreatFox | `HASH`, `IP`, `DOMAIN`, `URL` | `abuse.ch` public APIs | Подтверждённые образцы малвари, C2-серверы, теги, семейства угроз |
+| `telegram-public` | Telegram Public Channel Parser | `USERNAME` | `t.me/s/<handle>` | Название, описание, подписчики, аватар, `@упоминания`, ссылки и криптокошельки из постов |
+| `gleif-company` | GLEIF LEI Реестр юрлиц | `COMPANY` | `api.gleif.org` v1 | LEI-код, юрисдикция, юридический адрес, статус, регистрационный номер |
+| `pgp-keyserver` | PGP Keyserver Lookup | `EMAIL`, `USERNAME` | Ubuntu HKP Keyserver | Отпечатки PGP-ключей и все привязанные UID email-адреса (`EMAIL`) |
+| `ens-resolver` | ENS / Web3 Name Resolver | `DOMAIN`, `CRYPTO_WALLET` | `api.ensideas.com` | Резолв `*.eth` ↔ `0x...` + аватар Web3-профиля |
 
 ## Дополнительные провайдеры (по API-ключу в `.env` — 3 шт.)
 

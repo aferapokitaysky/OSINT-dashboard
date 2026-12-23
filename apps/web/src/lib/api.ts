@@ -13,7 +13,19 @@ export interface Finding { id: string; entityId: string; source: string; sourceU
 export interface Relation { id: string; source: string; target: string; relation: string; confidence: number; sourceName: string; entity?: Entity }
 export interface ProviderResult { id: string; provider: string; status: ProviderStatus; data?: unknown; error?: string; durationMs: number; fetchedAt: string }
 export interface EntityDossier { entity: Entity; findings: Finding[]; results: ProviderResult[]; relations: Relation[]; notes?: string }
-export interface Provider { name: string; displayName: string; supports: EntityKind[]; enabled: boolean; freeTier?: string; status?: string }
+export interface Provider {
+  name: string;
+  displayName: string;
+  description?: string;
+  supports: EntityKind[];
+  enabled: boolean;
+  requiresApiKey?: boolean;
+  freeTier?: string;
+  homepage?: string;
+  status?: string;
+  maskedKey?: string | null;
+  keySource?: 'ui' | 'env' | null;
+}
 export interface Evidence { id: string; title: string; kind: 'file' | 'note' | 'link'; mimeType?: string; sizeBytes?: number; sha256?: string; createdAt: string; uploader?: { displayName: string }; analysis?: FileAnalysis }
 export interface FileAnalysis { status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'UNSUPPORTED'; detectedMime?: string; sha256?: string; sha1?: string; md5?: string; metadata?: Record<string, unknown>; warnings?: string[]; analyzedAt?: string }
 export interface ActivityLog { id: string; action: string; targetType?: string; targetId?: string; actor?: { displayName: string }; createdAt: string; metadata?: Record<string, unknown> }
@@ -100,6 +112,16 @@ export interface InvestigationGraph {
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api/v1';
 
 function token() { return typeof window === 'undefined' ? null : localStorage.getItem('osint.access-token'); }
+function isJwtExpiringSoon(jwt: string, skewSec = 60): boolean {
+  try {
+    const parts = jwt.split('.');
+    if (parts.length !== 3) return false;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: number };
+    return typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now() + skewSec * 1000;
+  } catch {
+    return false;
+  }
+}
 let refreshInFlight: Promise<string | null> | null = null;
 
 const DEMO_CASES_KEY = 'fieldwork.demo.cases';
@@ -149,7 +171,11 @@ async function requestOnce<T>(path: string, init: RequestInit, canRefresh: boole
   }
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
-  const accessToken = token();
+  let accessToken = token();
+  if (accessToken && canRefresh && !path.startsWith('/auth/') && isJwtExpiringSoon(accessToken)) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) accessToken = refreshed;
+  }
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   const response = await fetch(`${BASE_URL}${path}`, { ...init, headers });
@@ -223,6 +249,16 @@ export const api = {
   runPivotPlaybook: (investigationId: string, entityId: string) =>
     request<{ rootEntityId: string; queuedCount: number; entityIds: string[] }>(`/investigations/${investigationId}/pivot/${entityId}`, { method: 'POST' }),
   providers: () => request<Provider[]>('/providers'),
+  setProviderKey: (name: string, apiKey: string) =>
+    request<{ name: string; enabled: boolean; maskedKey: string | null; source: 'ui' | 'env' | null }>(
+      `/providers/${encodeURIComponent(name)}/key`,
+      { method: 'PUT', body: JSON.stringify({ apiKey }) },
+    ),
+  deleteProviderKey: (name: string) =>
+    request<{ name: string; enabled: boolean; maskedKey: string | null; source: 'ui' | 'env' | null }>(
+      `/providers/${encodeURIComponent(name)}/key`,
+      { method: 'DELETE' },
+    ),
   evidence: (investigationId: string) => request<Paginated<Evidence>>(`/investigations/${investigationId}/evidence`),
   uploadEvidence: (investigationId: string, file: File) => { const form = new FormData(); form.append('file', file); return request<Evidence>(`/investigations/${investigationId}/evidence/files`, { method: 'POST', body: form }); },
   analyzeFileMetadata: (investigationId: string, file: File) => { const form = new FormData(); form.append('file', file); return request<FileIntelReport>(`/investigations/${investigationId}/file-intel`, { method: 'POST', body: form }); },

@@ -1,6 +1,8 @@
 'use client';
 
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { ArrowLeft } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { EmptyState, QueryError, Skeleton } from '@/components/ui/primitives';
@@ -29,7 +31,13 @@ export default function InvestigationWorkbench() {
 
   if (investigation.isError) {
     return (
-      <div className="p-8">
+      <div className="space-y-4 p-8">
+        <Link
+          href="/investigations"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1c1c20] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-[#27272c] hover:text-white"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Назад к доскам
+        </Link>
         <QueryError error={investigation.error} />
       </div>
     );
@@ -37,7 +45,13 @@ export default function InvestigationWorkbench() {
 
   if (!investigation.data) {
     return (
-      <div className="p-8">
+      <div className="space-y-4 p-8">
+        <Link
+          href="/investigations"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1c1c20] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-[#27272c] hover:text-white"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Назад к доскам
+        </Link>
         <EmptyState
           title="Доска недоступна"
           description="Возможно, расследование было удалено или у вас нет прав доступа."

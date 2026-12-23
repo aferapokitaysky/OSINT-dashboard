@@ -18,11 +18,13 @@ import {
   estimateTravelTimes,
   extractCoords,
   extractIocsFromText,
+  findFreeSpot,
   findShortestPath,
   flattenEntries,
   handlePosition,
   haversineKm,
   hitTestCard,
+  resolvePositionsWithoutOverlap,
   rectsIntersect,
   strokeToSvgPath,
 } from './whiteboard-geometry.ts';
@@ -239,4 +241,32 @@ test('computeTidyLayout aligns roots, results, maps, and notes sequentially with
   assert.ok(pos.r2.y > pos.r1.y);
   assert.ok(pos.ip1.y > pos.m1.y);
   assert.ok(pos.n1.y > pos.r2.y);
+});
+
+test('findFreeSpot and resolvePositionsWithoutOverlap prevent newly added cards from stacking', () => {
+  const occupied = [
+    { x: 80, y: 80, w: 244, h: 64 },
+    { x: 370, y: 80, w: 320, h: 214 },
+  ];
+  const free = findFreeSpot({ x: 370, y: 80 }, 320, 214, occupied, 22, 3);
+  assert.ok(free.x >= 370 + 320 + 22, `Expected new card to shift right horizontally, got ${JSON.stringify(free)}`);
+  assert.equal(free.y, 80);
+
+  const resolved = resolvePositionsWithoutOverlap({
+    savedPositions: { d1: { x: 80, y: 80 }, r1: { x: 370, y: 80 } },
+    nodes: [{ id: 'd1', kind: 'DOMAIN' }],
+    edges: [],
+    resultCards: [
+      { id: 'r1', entityId: 'd1' },
+      { id: 'r2', entityId: 'd1' },
+      { id: 'r3', entityId: 'd1' },
+    ],
+    allMaps: [],
+    notes: [],
+    hiddenIds: [],
+  });
+  assert.deepEqual(resolved.d1, { x: 80, y: 80 });
+  assert.deepEqual(resolved.r1, { x: 370, y: 80 });
+  assert.notDeepEqual(resolved.r2, resolved.r1);
+  assert.notDeepEqual(resolved.r3, resolved.r2);
 });

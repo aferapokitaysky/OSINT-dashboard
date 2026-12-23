@@ -667,30 +667,43 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       >
         {/* Top Search Bar on non-board pages (matches Screenshots 1, 2, 3) */}
         {!isBoardPage && (
-          <header className="sticky top-0 z-20 flex h-12 items-center justify-between border-b border-white/[0.06] bg-[#111113]/95 px-4 pl-14 backdrop-blur lg:px-6">
-            <div className="relative w-full max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-              <input
-                value={topSearch}
-                onChange={(e) => setTopSearch(e.target.value)}
-                placeholder="Поиск досок"
-                className="w-full rounded-lg border border-white/[0.06] bg-[#1c1c20] py-1.5 pl-8 pr-3 text-xs text-zinc-200 outline-none placeholder:text-zinc-500 focus:border-[#6c8cd5]"
-              />
-              {searchResults.length > 0 && (
-                <div className="wb-select-pop absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-xl border border-white/[0.09] bg-[#1c1c20] p-1.5 shadow-2xl">
-                  {searchResults.map((b) => (
-                    <Link
-                      key={b.id}
-                      href={`/investigations/${b.id}`}
-                      onClick={() => setTopSearch('')}
-                      className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-[#27272c]"
-                    >
-                      <FileText className="h-3.5 w-3.5 text-zinc-500" />
-                      <span className="truncate">{b.title}</span>
-                    </Link>
-                  ))}
-                </div>
+          <header className="sticky top-0 z-20 flex h-12 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#111113]/95 px-4 pl-14 backdrop-blur lg:px-6">
+            <div className="flex items-center gap-2.5 w-full max-w-md">
+              {pathname !== '/' && (
+                <button
+                  type="button"
+                  onClick={() => (window.history.length > 1 ? router.back() : router.push('/'))}
+                  title="Вернуться назад"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.07] bg-[#1c1c20] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-[#27272c] hover:text-white"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <span>Назад</span>
+                </button>
               )}
+              <div className="relative w-full max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                <input
+                  value={topSearch}
+                  onChange={(e) => setTopSearch(e.target.value)}
+                  placeholder="Поиск досок"
+                  className="w-full rounded-lg border border-white/[0.06] bg-[#1c1c20] py-1.5 pl-8 pr-3 text-xs text-zinc-200 outline-none placeholder:text-zinc-500 focus:border-[#6c8cd5]"
+                />
+                {searchResults.length > 0 && (
+                  <div className="wb-select-pop absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-xl border border-white/[0.09] bg-[#1c1c20] p-1.5 shadow-2xl">
+                    {searchResults.map((b) => (
+                      <Link
+                        key={b.id}
+                        href={`/investigations/${b.id}`}
+                        onClick={() => setTopSearch('')}
+                        className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-[#27272c]"
+                      >
+                        <FileText className="h-3.5 w-3.5 text-zinc-500" />
+                        <span className="truncate">{b.title}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             <Link

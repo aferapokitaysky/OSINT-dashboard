@@ -56,16 +56,6 @@
   ::selection { background: #6c8cd555; color: #ffffff; }
 }
 
-/* Optional Liquid Glass toggle on whiteboard */
-.wb-liquid-bg {
-  background-color: #0b0912 !important;
-  background-image:
-    radial-gradient(rgba(255, 255, 255, 0.1) 1px, transparent 1px),
-    radial-gradient(1300px 560px at 50% -14%, #5c77b58c, #0000 66%),
-    radial-gradient(900px 600px at -8% 4%, #6c8cd538, #0000 60%),
-    linear-gradient(#151f35, #0d121c 40%, #0b0912) !important;
-}
-
 /* Exact matte neutral graphite surfaces from main.js */
 .liquid-glass {
   background: rgba(28, 28, 32, 0.92);

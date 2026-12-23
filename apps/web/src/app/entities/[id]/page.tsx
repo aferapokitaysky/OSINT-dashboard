@@ -1,13 +1,14 @@
 'use client';
 
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, FileSearch, Network, Sparkles } from 'lucide-react';
+import { ArrowLeft, ExternalLink, FileSearch, Network, Sparkles } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Badge, Button, EmptyState, QueryError, SeverityBadge, Skeleton } from '@/components/ui/primitives';
 
 export default function EntityDossierPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const dossier = useQuery({ queryKey: ['entity', params.id], queryFn: () => api.entity(params.id) });
 
@@ -35,6 +36,15 @@ export default function EntityDossierPage() {
 
   return (
     <div className="mx-auto max-w-6xl animate-fade-up space-y-6 pb-12">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => (window.history.length > 1 ? router.back() : router.push('/entities'))}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1c1c20] px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-[#27272c] hover:text-white"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Вернуться назад
+        </button>
+      </div>
       <header className="glass-panel flex flex-col justify-between gap-5 p-6 md:flex-row md:items-center">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">

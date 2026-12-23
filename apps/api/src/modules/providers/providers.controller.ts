@@ -1,4 +1,4 @@
-import { Controller, Get, Param, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Put, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { ProvidersService } from './providers.service';
 import { ProviderRegistry } from './provider.registry';
@@ -33,15 +33,34 @@ export class ProvidersController {
   @Roles(Role.ADMIN, Role.ANALYST, Role.VIEWER)
   @ApiOperation({ summary: 'List registered providers, what they support, and their status' })
   list() {
-    return this.providerRegistry.getAll().map((provider) => ({
-      name: provider.meta.name,
-      displayName: provider.meta.displayName,
-      description: provider.meta.description,
-      supports: provider.meta.supports,
-      requiresApiKey: provider.meta.requiresApiKey,
-      freeTier: provider.meta.freeTier,
-      homepage: provider.meta.homepage,
-      enabled: provider.isEnabled(),
-    }));
+    return this.providerRegistry.getAll().map((provider) => {
+      const keyInfo = this.providerRegistry.getKeyInfo(provider.meta.name);
+      return {
+        name: provider.meta.name,
+        displayName: provider.meta.displayName,
+        description: provider.meta.description,
+        supports: provider.meta.supports,
+        requiresApiKey: provider.meta.requiresApiKey,
+        freeTier: provider.meta.freeTier,
+        homepage: provider.meta.homepage,
+        enabled: provider.isEnabled(),
+        maskedKey: keyInfo.maskedKey,
+        keySource: keyInfo.source,
+      };
+    });
+  }
+
+  @Put(':name/key')
+  @Roles(Role.ADMIN)
+  @ApiOperation({ summary: 'Save and hot-activate an API key for a provider' })
+  setKey(@Param('name') name: string, @Body() body: { apiKey?: string }) {
+    return this.providerRegistry.setApiKey(name, body?.apiKey ?? '');
+  }
+
+  @Delete(':name/key')
+  @Roles(Role.ADMIN)
+  @ApiOperation({ summary: 'Remove a UI-saved API key for a provider' })
+  removeKey(@Param('name') name: string) {
+    return this.providerRegistry.removeApiKey(name);
   }
 }

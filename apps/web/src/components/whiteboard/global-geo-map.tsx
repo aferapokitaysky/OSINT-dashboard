@@ -105,10 +105,13 @@ export function GlobalGeoMapModal({ maps, onFocusCard, onClose }: Props) {
             className="relative w-full max-w-5xl aspect-[2/1] overflow-hidden rounded-2xl border border-white/10 bg-[#121216] shadow-2xl transition-transform duration-500"
             style={mode === '3d' ? { transform: 'rotateX(34deg) scale(0.95)' } : undefined}
           >
-            {/* Dark World Basemap Grid (2x1 CartoDB Dark Matter z=1 tiles) */}
-            <div className="pointer-events-none absolute inset-0 grid grid-cols-2 grid-rows-1 opacity-85">
-              <img src="https://basemaps.cartocdn.com/dark_all/1/0/0@2x.png" alt="" className="h-full w-full object-cover" />
-              <img src="https://basemaps.cartocdn.com/dark_all/1/1/0@2x.png" alt="" className="h-full w-full object-cover" />
+            {/* Dark World Basemap Grid (2x1 OpenStreetMap z=1 tiles with dark obsidian filter — 100% free) */}
+            <div
+              className="pointer-events-none absolute inset-0 grid grid-cols-2 grid-rows-1 opacity-85"
+              style={{ filter: 'invert(1) hue-rotate(180deg) brightness(0.84) contrast(1.1) saturate(0.65)' }}
+            >
+              <img src="https://tile.openstreetmap.org/1/0/0.png" alt="" className="h-full w-full object-cover" />
+              <img src="https://tile.openstreetmap.org/1/1/0.png" alt="" className="h-full w-full object-cover" />
             </div>
 
             {/* Routes & Markers SVG */}
