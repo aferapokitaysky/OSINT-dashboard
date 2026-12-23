@@ -25,6 +25,11 @@ import { DnsblBlacklistProvider } from './integrations/dnsbl-blacklist.provider'
 import { RdapWhoisProvider } from './integrations/rdap-whois.provider';
 import { GithubEmailLeakProvider } from './integrations/github-email-leak.provider';
 import { WellKnownReconProvider } from './integrations/well-known-recon.provider';
+import { FaviconHashProvider } from './integrations/favicon-hash.provider';
+import { TyposquatDnstwistProvider } from './integrations/typosquat-dnstwist.provider';
+import { ReverseIpOtxProvider } from './integrations/reverse-ip-otx.provider';
+import { JsEndpointMinerProvider } from './integrations/js-endpoint-miner.provider';
+import { MalwareBazaarThreatFoxProvider } from './integrations/malwarebazaar-threatfox.provider';
 import { EntityKind } from '@osint/types';
 
 @Injectable()
@@ -66,6 +71,11 @@ export class ProviderRegistry implements OnModuleInit {
     this.register(new RdapWhoisProvider());
     this.register(new GithubEmailLeakProvider());
     this.register(new WellKnownReconProvider());
+    this.register(new FaviconHashProvider());
+    this.register(new TyposquatDnstwistProvider());
+    this.register(new ReverseIpOtxProvider());
+    this.register(new JsEndpointMinerProvider());
+    this.register(new MalwareBazaarThreatFoxProvider());
   }
 
   private register(provider: BaseProvider) {
