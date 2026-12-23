@@ -6,11 +6,13 @@ import {
 } from '@osint/plugin-sdk';
 import { EntityKind } from '@osint/types';
 
-function detectChain(addr: string): 'BTC' | 'ETH' | 'TRON' | 'SOL' | 'UNKNOWN' {
+function detectChain(addr: string): 'BTC' | 'ETH' | 'TRON' | 'LTC' | 'DOGE' | 'SOL' | 'UNKNOWN' {
   const v = addr.trim();
   if (/^0x[a-fA-F0-9]{40}$/.test(v)) return 'ETH';
   if (/^(bc1[a-zA-HJ-NP-Z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(v)) return 'BTC';
   if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v)) return 'TRON';
+  if (/^(ltc1[a-zA-HJ-NP-Z0-9]{25,62}|[LM][a-km-zA-HJ-NP-Z1-9]{26,33})$/.test(v)) return 'LTC';
+  if (/^D[5-9A-HJ-NP-U][1-9A-HJ-NP-Za-km-z]{32}$/.test(v)) return 'DOGE';
   if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v)) return 'SOL';
   return 'UNKNOWN';
 }
@@ -18,8 +20,8 @@ function detectChain(addr: string): 'BTC' | 'ETH' | 'TRON' | 'SOL' | 'UNKNOWN' {
 export class CryptoBlockchainProvider extends BaseProvider {
   readonly meta: ProviderMetadata = {
     name: 'crypto-blockchain',
-    displayName: 'Crypto Blockchain Explorer (BTC / ETH / TRON / SOL)',
-    description: 'Inspect balances, transaction counts, tokens, and counterparty transaction graph for Bitcoin, Ethereum, TRON, and Solana',
+    displayName: 'Crypto Explorer (BTC / ETH / TRON / SOL / LTC / DOGE)',
+    description: 'Inspect balances, transaction counts, tokens, and counterparty graph for Bitcoin, Ethereum, TRON, Solana, Litecoin, and Dogecoin',
     supports: [EntityKind.CRYPTO_WALLET],
     requiresApiKey: false,
     freeTier: 'Public explorer & RPC APIs (no API key)',
@@ -239,11 +241,43 @@ export class CryptoBlockchainProvider extends BaseProvider {
       };
     }
 
+    if (chain === 'LTC' || chain === 'DOGE') {
+      const coin = chain.toLowerCase();
+      const res = await fetch(
+        `https://api.blockcypher.com/v1/${coin}/main/addrs/${encodeURIComponent(address)}/balance`,
+        { signal: AbortSignal.timeout(10_000) },
+      );
+      if (!res.ok) throw new Error(`BlockCypher (${chain}) returned HTTP ${res.status}`);
+      const info = (await res.json()) as any;
+      const balance = Number(((info.final_balance ?? 0) / 1e8).toFixed(6));
+      const received = Number(((info.total_received ?? 0) / 1e8).toFixed(6));
+      const sent = Number(((info.total_sent ?? 0) / 1e8).toFixed(6));
+      const txCount = info.final_n_tx ?? info.n_tx ?? 0;
+
+      return {
+        data: {
+          network: chain === 'LTC' ? 'Litecoin (LTC)' : 'Dogecoin (DOGE)',
+          address,
+          balance,
+          total_received: received,
+          total_sent: sent,
+          tx_count: txCount,
+          explorer_url: `https://live.blockcypher.com/${coin}/address/${address}/`,
+        },
+        riskSignals: txCount > 0 ? [{
+          type: 'crypto_activity',
+          severity: 'INFO' as const,
+          score: 2,
+          description: `${chain} wallet active: ${txCount} txs, balance ${balance} ${chain}`,
+        }] : [],
+      };
+    }
+
     return {
       data: {
         network: 'Unknown',
         address,
-        note: 'Supported formats: Bitcoin (1/3/bc1), Ethereum (0x...), TRON (T...), Solana (base58)',
+        note: 'Supported formats: BTC (1/3/bc1), ETH (0x...), TRON (T...), SOL (base58), LTC (L/M/ltc1), DOGE (D...)',
       },
     };
   }

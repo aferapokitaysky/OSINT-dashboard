@@ -304,7 +304,7 @@ export function OsintWhiteboard({
   const [enrichingIds, setEnrichingIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [toast, setToast] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<Array<{ id: string; text: string; tone: 'info' | 'loading' | 'success' | 'error' }>>([]);
   const [liquidGlass, setLiquidGlass] = useState<boolean>(false);
   const [isMoving, setIsMoving] = useState<boolean>(false);
   const [rawJsonCards, setRawJsonCards] = useState<Record<string, boolean>>({});
@@ -339,10 +339,30 @@ export function OsintWhiteboard({
   const primarySelectedId = selectedIds.length === 1 ? selectedIds[0] : null;
   const effectiveTool: ToolMode = spacePressed ? 'pan' : tool;
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2200);
+  const pushNotification = useCallback(
+    (text: string, tone: 'info' | 'loading' | 'success' | 'error' = 'info', durationMs = 3200): string => {
+      const id = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setNotifications((prev) => [...prev.slice(-3), { id, text, tone }]);
+      if (tone !== 'loading' && durationMs > 0) {
+        setTimeout(() => {
+          setNotifications((prev) => prev.filter((n) => n.id !== id));
+        }, durationMs);
+      }
+      return id;
+    },
+    [],
+  );
+
+  const dismissNotification = useCallback((id: string) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
   }, []);
+
+  const showToast = useCallback(
+    (msg: string, tone: 'info' | 'success' | 'error' = 'info') => {
+      pushNotification(msg, tone, 3000);
+    },
+    [pushNotification],
+  );
 
   const currentSnapshot = useCallback((): BoardSnapshot => ({
     positions,
@@ -556,17 +576,17 @@ export function OsintWhiteboard({
       const targetX = pos
         ? pos.x - 122
         : fromGeom
-        ? fromGeom.x + fromGeom.w + 90
-        : rect
-        ? (rect.width / 2 - pan.x) / zoom - 122
-        : 260;
+          ? fromGeom.x + fromGeom.w + 90
+          : rect
+            ? (rect.width / 2 - pan.x) / zoom - 122
+            : 260;
       const targetY = pos
         ? pos.y - 32
         : fromGeom
-        ? fromGeom.y
-        : rect
-        ? (rect.height / 2 - pan.y) / zoom - 32
-        : 200;
+          ? fromGeom.y
+          : rect
+            ? (rect.height / 2 - pan.y) / zoom - 32
+            : 200;
 
       const nextPos = { ...resolvedPositions, [created.entity.id]: { x: targetX, y: targetY } };
       const nextEdges = fromId ? addUniqueEdge(manualEdges, fromId, created.entity.id, 'linked') : manualEdges;
@@ -602,26 +622,55 @@ export function OsintWhiteboard({
       valid.forEach((id) => { next[id] = true; });
       return next;
     });
-    showToast(specificProviders?.length ? `Проверка через ${specificProviders.join(', ')}…` : `Запущена проверка (${valid.length})…`);
+    const label = specificProviders?.length ? specificProviders.join(', ') : `все провайдеры (${valid.length})`;
+    const loadingId = pushNotification(`Проверка: ${label}…`, 'loading', 0);
     try {
-      await Promise.all(valid.map((id) => api.enrich(id, specificProviders).catch(() => null)));
-      setTimeout(() => onRefresh(), 1800);
-      setTimeout(() => {
-        onRefresh();
-        setEnrichingIds((prev) => {
-          const next = { ...prev };
-          valid.forEach((id) => { next[id] = false; });
-          return next;
-        });
-      }, 3800);
+      const jobs = await Promise.all(
+        valid.map((id) => api.enrich(id, specificProviders).catch(() => null)),
+      );
+      const jobIds = jobs.map((j) => j?.jobId).filter((v): v is string => Boolean(v));
+
+      // Poll real BullMQ job completion up to 28s
+      const pending = new Set(jobIds);
+      let anyFailed = false;
+      for (let attempt = 0; attempt < 30 && pending.size > 0; attempt++) {
+        await new Promise((r) => setTimeout(r, 900));
+        await Promise.all(
+          Array.from(pending).map(async (jid) => {
+            try {
+              const st = await api.enrichmentStatus(jid);
+              if (st.state === 'completed') pending.delete(jid);
+              else if (st.state === 'failed') {
+                pending.delete(jid);
+                anyFailed = true;
+              }
+            } catch {
+              pending.delete(jid);
+            }
+          }),
+        );
+      }
+
+      onRefresh();
+      dismissNotification(loadingId);
+      pushNotification(
+        anyFailed
+          ? `Проверка (${label}) завершена с предупреждениями`
+          : `Готово: ${label} — результаты обновлены на доске`,
+        anyFailed ? 'error' : 'success',
+        3800,
+      );
     } catch {
+      dismissNotification(loadingId);
+      pushNotification(`Ошибка запуска проверки (${label})`, 'error', 4000);
+    } finally {
       setEnrichingIds((prev) => {
         const next = { ...prev };
         valid.forEach((id) => { next[id] = false; });
         return next;
       });
     }
-  }, [graph.nodes, onRefresh, showToast]);
+  }, [graph.nodes, onRefresh, pushNotification, dismissNotification]);
 
   const setConfidenceForCards = useCallback((ids: string[], level: number) => {
     if (ids.length === 0) return;
@@ -1296,13 +1345,13 @@ export function OsintWhiteboard({
         ...(metaLines.length ? ['', ...metaLines] : ['', 'EXIF/документ-метаданные не обнаружены']),
         ...(isImage
           ? [
-              '',
-              'Reverse Image Search Launchpad:',
-              '• Google Lens: https://lens.google.com/',
-              '• Yandex Images: https://yandex.ru/images/',
-              '• TinEye: https://tineye.com/',
-              '• Bing Visual: https://www.bing.com/visualsearch',
-            ]
+            '',
+            'Reverse Image Search Launchpad:',
+            '• Google Lens: https://lens.google.com/',
+            '• Yandex Images: https://yandex.ru/images/',
+            '• TinEye: https://tineye.com/',
+            '• Bing Visual: https://www.bing.com/visualsearch',
+          ]
           : []),
       ];
       const newNote: BoardNote = {
@@ -1635,13 +1684,12 @@ export function OsintWhiteboard({
             void handleFileIntelUpload(file, world);
           }
         }}
-        className={`relative h-full w-full ${fileDragOver ? 'ring-2 ring-inset ring-[#6c8cd5]' : ''} ${liquidGlass ? 'wb-liquid-bg' : ''} ${isMoving ? 'wb-moving' : ''} ${
-          effectiveTool === 'pan'
+        className={`relative h-full w-full ${fileDragOver ? 'ring-2 ring-inset ring-[#6c8cd5]' : ''} ${liquidGlass ? 'wb-liquid-bg' : ''} ${isMoving ? 'wb-moving' : ''} ${effectiveTool === 'pan'
             ? 'cursor-grab active:cursor-grabbing'
             : effectiveTool === 'connect' || connectingFrom || dragConnect || effectiveTool === 'draw'
-            ? 'cursor-crosshair'
-            : 'cursor-default'
-        }`}
+              ? 'cursor-crosshair'
+              : 'cursor-default'
+          }`}
         style={{
           backgroundColor: '#141416',
           backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px)',
@@ -1868,17 +1916,16 @@ export function OsintWhiteboard({
                   onPointerDown={(e) => startCardDrag(e, node.id)}
                   onContextMenu={(e) => onCardContextMenu(e, node.id)}
                   style={{ left: pos.x, top: pos.y, width: 244 }}
-                  className={`pointer-events-auto absolute rounded-xl px-3.5 py-2.5 cursor-move ${accentBorder(node.id)} ${
-                    isPathNode
+                  className={`pointer-events-auto absolute rounded-xl px-3.5 py-2.5 cursor-move ${accentBorder(node.id)} ${isPathNode
                       ? 'wb-card text-zinc-100 ring-2 ring-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.3)] z-20'
                       : isHub
-                      ? 'wb-card text-zinc-100 ring-2 ring-[#6c8cd5] shadow-[0_0_20px_rgba(108,140,213,0.3)] z-20'
-                      : selected
-                      ? 'bg-[#f4f5f8] text-[#111216] wb-card-selected z-20'
-                      : isDropHover(node.id)
-                      ? 'wb-card text-zinc-100 ring-2 ring-[#5b8def] z-20'
-                      : 'wb-card text-zinc-100 z-10'
-                  }`}
+                        ? 'wb-card text-zinc-100 ring-2 ring-[#6c8cd5] shadow-[0_0_20px_rgba(108,140,213,0.3)] z-20'
+                        : selected
+                          ? 'bg-[#f4f5f8] text-[#111216] wb-card-selected z-20'
+                          : isDropHover(node.id)
+                            ? 'wb-card text-zinc-100 ring-2 ring-[#5b8def] z-20'
+                            : 'wb-card text-zinc-100 z-10'
+                    }`}
                 >
                   {/* Floating Liquid Glass Contextual Pill Toolbar */}
                   {showSingleToolbar && (
@@ -1991,22 +2038,20 @@ export function OsintWhiteboard({
                 onPointerDown={(e) => startCardDrag(e, rc.id)}
                 onContextMenu={(e) => onCardContextMenu(e, rc.id)}
                 style={{ left: pos.x, top: pos.y, width: 320 }}
-                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(rc.id)} ${
-                  selected ? 'wb-card-selected z-20' : isDropHover(rc.id) ? 'ring-2 ring-[#6c8cd5] z-20' : 'z-10'
-                }`}
+                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(rc.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(rc.id) ? 'ring-2 ring-[#6c8cd5] z-20' : 'z-10'
+                  }`}
               >
                 {selected && renderHandles(rc.id)}
                 <div className="border-b border-white/[0.07] px-3 pt-2.5 pb-2 cursor-move">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[11.5px] font-semibold text-zinc-100">{rc.result.provider}</span>
                     <div className="flex items-center gap-2">
-                      <span className={`font-mono text-[9.5px] font-semibold uppercase tracking-wider ${
-                        rc.result.status === 'OK'
+                      <span className={`font-mono text-[9.5px] font-semibold uppercase tracking-wider ${rc.result.status === 'OK'
                           ? 'text-emerald-400'
                           : rc.result.status === 'ERROR'
-                          ? 'text-rose-400'
-                          : 'text-zinc-500'
-                      }`}>
+                            ? 'text-rose-400'
+                            : 'text-zinc-500'
+                        }`}>
                         {rc.result.status === 'OK' ? 'SUCCESS' : rc.result.status}
                       </span>
                       <button onPointerDown={(e) => e.stopPropagation()} onClick={() => removeCards([rc.id])} className="rounded p-0.5 text-zinc-500 transition hover:bg-white/10 hover:text-zinc-200">
@@ -2040,13 +2085,27 @@ export function OsintWhiteboard({
                     const shot = typeof rawData?.screenshot_url === 'string'
                       ? rawData.screenshot_url
                       : typeof rawData?.urlscan_screenshot === 'string'
-                      ? rawData.urlscan_screenshot
-                      : null;
-                    if (!shot || showRaw) return null;
+                        ? rawData.urlscan_screenshot
+                        : null;
+                    const avatar = typeof rawData?.avatar_url === 'string' ? rawData.avatar_url : null;
+                    if ((!shot && !avatar) || showRaw) return null;
                     return (
-                      <a href={shot} target="_blank" rel="noopener noreferrer" className="mb-2 block overflow-hidden rounded-lg border border-white/10 bg-black/40">
-                        <img src={shot} alt={rc.entityValue} className="h-24 w-full object-cover object-top" loading="lazy" />
-                      </a>
+                      <div className="mb-2 space-y-1.5">
+                        {avatar && (
+                          <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/30 p-1.5">
+                            <img src={avatar} alt={rc.entityValue} className="h-9 w-9 rounded-full object-cover border border-white/15" loading="lazy" />
+                            <div className="min-w-0">
+                              <div className="truncate text-[11px] font-medium text-white">{rc.entityValue}</div>
+                              <div className="truncate font-mono text-[9.5px] text-zinc-400">Найден аватар профиля</div>
+                            </div>
+                          </div>
+                        )}
+                        {shot && (
+                          <a href={shot} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                            <img src={shot} alt={rc.entityValue} className="h-24 w-full object-cover object-top" loading="lazy" />
+                          </a>
+                        )}
+                      </div>
                     );
                   })()}
                   {rc.result.error ? (
@@ -2062,7 +2121,15 @@ export function OsintWhiteboard({
                       {rows.map(([k, v], i) => (
                         <div key={`${k}-${i}`} className="border-b border-white/[0.04] pb-1 last:border-0">
                           <dt className="truncate font-mono text-[9.5px] text-zinc-500" title={k}>{k}</dt>
-                          <dd className="mt-0.5 break-all font-mono text-[10.5px] text-zinc-200">{v}</dd>
+                          <dd className="mt-0.5 break-all font-mono text-[10.5px] text-zinc-200">
+                            {/^https?:\/\/\S+$/i.test(v) ? (
+                              <a href={v} target="_blank" rel="noopener noreferrer" className="text-[#98aee2] underline decoration-[#6c8cd5]/50 hover:text-white">
+                                {v}
+                              </a>
+                            ) : (
+                              v
+                            )}
+                          </dd>
                         </div>
                       ))}
                     </dl>
@@ -2086,9 +2153,8 @@ export function OsintWhiteboard({
                 onPointerDown={(e) => startCardDrag(e, m.id)}
                 onContextMenu={(e) => onCardContextMenu(e, m.id)}
                 style={{ left: pos.x, top: pos.y, width: 300 }}
-                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(m.id)} ${
-                  selected ? 'wb-card-selected z-20' : isDropHover(m.id) ? 'ring-2 ring-[#5b8def] z-20' : 'z-10'
-                }`}
+                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(m.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(m.id) ? 'ring-2 ring-[#5b8def] z-20' : 'z-10'
+                  }`}
               >
                 {selected && renderHandles(m.id)}
                 <GeoMapCard
@@ -2100,10 +2166,10 @@ export function OsintWhiteboard({
                   onUpdateLabel={
                     isManualMap
                       ? (nextLabel) => {
-                          const nextMaps = maps.map((mm) => (mm.id === m.id ? { ...mm, label: nextLabel } : mm));
-                          setMaps(nextMaps);
-                          void saveImmediately({ maps: nextMaps });
-                        }
+                        const nextMaps = maps.map((mm) => (mm.id === m.id ? { ...mm, label: nextLabel } : mm));
+                        setMaps(nextMaps);
+                        void saveImmediately({ maps: nextMaps });
+                      }
                       : undefined
                   }
                   onRemove={() => removeCards([m.id])}
@@ -2122,9 +2188,8 @@ export function OsintWhiteboard({
                 onPointerDown={(e) => startCardDrag(e, note.id)}
                 onContextMenu={(e) => onCardContextMenu(e, note.id)}
                 style={{ left: pos.x, top: pos.y, width: 256 }}
-                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(note.id)} ${
-                  selected ? 'wb-card-selected z-20' : isDropHover(note.id) ? 'ring-2 ring-[#5b8def] z-20' : 'z-10'
-                }`}
+                className={`pointer-events-auto absolute rounded-xl wb-card ${accentBorder(note.id)} ${selected ? 'wb-card-selected z-20' : isDropHover(note.id) ? 'ring-2 ring-[#5b8def] z-20' : 'z-10'
+                  }`}
               >
                 {selected && renderHandles(note.id)}
                 <div className="flex items-center justify-between border-b border-white/[0.07] px-3 py-1.5 cursor-move">
@@ -2644,11 +2709,10 @@ export function OsintWhiteboard({
           <button
             onClick={() => { setTool('select'); setConnectingFrom(null); }}
             title="Выбор и выделение рамкой (V)"
-            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
-              effectiveTool === 'select'
+            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${effectiveTool === 'select'
                 ? 'bg-[#2b3140] text-[#98aee2]'
                 : 'text-zinc-400 hover:bg-[#27272c] hover:text-zinc-200'
-            }`}
+              }`}
           >
             <Pointer className="h-[17px] w-[17px]" strokeWidth={1.75} />
           </button>
@@ -2656,11 +2720,10 @@ export function OsintWhiteboard({
           <button
             onClick={() => { setTool('pan'); setConnectingFrom(null); }}
             title="Перемещение полотна (H или Space)"
-            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
-              effectiveTool === 'pan'
+            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${effectiveTool === 'pan'
                 ? 'bg-[#2b3140] text-[#98aee2]'
                 : 'text-zinc-400 hover:bg-[#27272c] hover:text-zinc-200'
-            }`}
+              }`}
           >
             <Move className="h-[17px] w-[17px]" strokeWidth={1.75} />
           </button>
@@ -2676,11 +2739,10 @@ export function OsintWhiteboard({
           <button
             onClick={() => setTool((t) => (t === 'connect' ? 'select' : 'connect'))}
             title="Соединить карточки стрелкой (C)"
-            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
-              effectiveTool === 'connect' || connectingFrom
+            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${effectiveTool === 'connect' || connectingFrom
                 ? 'bg-[#2b3140] text-[#98aee2]'
                 : 'text-zinc-400 hover:bg-[#27272c] hover:text-zinc-200'
-            }`}
+              }`}
           >
             <Link2 className="h-[17px] w-[17px]" strokeWidth={1.75} />
           </button>
@@ -2688,11 +2750,10 @@ export function OsintWhiteboard({
           <button
             onClick={() => setTool((t) => (t === 'draw' ? 'select' : 'draw'))}
             title="Рисование маркером (P)"
-            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
-              effectiveTool === 'draw'
+            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${effectiveTool === 'draw'
                 ? 'bg-[#2b3140] text-[#98aee2]'
                 : 'text-zinc-400 hover:bg-[#27272c] hover:text-zinc-200'
-            }`}
+              }`}
           >
             <Pencil className="h-[17px] w-[17px]" strokeWidth={1.75} />
           </button>
@@ -2808,10 +2869,28 @@ export function OsintWhiteboard({
         );
       })()}
 
-      {/* Subtle Toast feedback */}
-      {toast && (
-        <div className="pointer-events-none fixed bottom-20 left-5 z-40 lg:left-[264px]">
-          <div className="liquid-glass rounded-full px-3.5 py-1.5 text-xs text-zinc-200">{toast}</div>
+      {/* Top-Center Push Notifications Stack */}
+      {notifications.length > 0 && (
+        <div className="pointer-events-none fixed left-1/2 top-16 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
+          {notifications.map((n) => (
+            <div
+              key={n.id}
+              className="pointer-events-auto liquid-glass-pill animate-fade-up flex items-center gap-2.5 rounded-full border border-white/10 px-3.5 py-2 text-xs text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
+            >
+              {n.tone === 'loading' && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#6c8cd5]" />}
+              {n.tone === 'success' && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+              {n.tone === 'error' && <X className="h-3.5 w-3.5 shrink-0 text-rose-400" />}
+              {n.tone === 'info' && <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#98aee2]" />}
+              <span className="max-w-xs truncate sm:max-w-md">{n.text}</span>
+              <button
+                type="button"
+                onClick={() => dismissNotification(n.id)}
+                className="ml-0.5 text-zinc-500 transition hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
 

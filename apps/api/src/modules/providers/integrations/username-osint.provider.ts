@@ -40,8 +40,8 @@ async function fetchText(url: string, timeoutMs = 6_500): Promise<string | null>
 export class UsernameOsintProvider extends BaseProvider {
   readonly meta: ProviderMetadata = {
     name: 'username-osint',
-    displayName: 'Username SOCMINT Scanner (25+ платформ)',
-    description: 'Deep concurrent username discovery across 25+ social, dev, security, and gaming platforms with false-positive verification',
+    displayName: 'Username SOCMINT Scanner (35 платформ)',
+    description: 'Deep concurrent username discovery across 35 social, dev, security, and gaming platforms with false-positive verification & alias pivot',
     supports: [EntityKind.USERNAME],
     requiresApiKey: false,
     freeTier: 'Public profile APIs & verified page markers (no API key)',
@@ -167,6 +167,48 @@ export class UsernameOsintProvider extends BaseProvider {
         if (!title || title.toLowerCase() === 'vk' || title.toLowerCase().includes('вконтакте')) return null;
         return { platform: 'VK', category: 'social', url: `https://vk.com/${handle}`, name: title };
       }),
+      // 26. HuggingFace (JSON API)
+      fetchJson(`https://huggingface.co/api/users/${enc}/overview`).then((d) =>
+        d?.user ? { platform: 'HuggingFace', category: 'dev', url: `https://huggingface.co/${handle}`, name: d.fullname || undefined, avatar: d.avatarUrl || undefined } : null,
+      ),
+      // 27. Kaggle
+      fetchText(`https://www.kaggle.com/${enc}`).then((html) =>
+        html && html.includes(`"userName":"${handle}"`) ? { platform: 'Kaggle', category: 'dev', url: `https://www.kaggle.com/${handle}` } : null,
+      ),
+      // 28. Replit
+      fetchText(`https://replit.com/@${enc}`).then((html) =>
+        html && html.includes(`"@${handle}"`) && !html.includes('Page not found') ? { platform: 'Replit', category: 'dev', url: `https://replit.com/@${handle}` } : null,
+      ),
+      // 29. YouTube (@handle)
+      fetchText(`https://www.youtube.com/@${enc}`).then((html) => {
+        if (!html || !html.includes('canonicalBaseUrl') || html.includes('404 Not Found')) return null;
+        const m = html.match(/<meta property="og:title" content="([^"]+)"/i);
+        return { platform: 'YouTube', category: 'social', url: `https://www.youtube.com/@${handle}`, name: m ? m[1].trim() : undefined };
+      }),
+      // 30. TikTok (@handle)
+      fetchText(`https://www.tiktok.com/@${enc}`).then((html) =>
+        html && html.includes(`"uniqueId":"${handle}"`) ? { platform: 'TikTok', category: 'social', url: `https://www.tiktok.com/@${handle}` } : null,
+      ),
+      // 31. Twitch
+      fetchText(`https://www.twitch.tv/${enc}`).then((html) =>
+        html && html.includes(`"login":"${handle.toLowerCase()}"`) ? { platform: 'Twitch', category: 'gaming', url: `https://www.twitch.tv/${handle}` } : null,
+      ),
+      // 32. SoundCloud
+      fetchText(`https://soundcloud.com/${enc}`).then((html) =>
+        html && html.includes('soundcloud://users:') ? { platform: 'SoundCloud', category: 'social', url: `https://soundcloud.com/${handle}` } : null,
+      ),
+      // 33. Patreon
+      fetchText(`https://www.patreon.com/${enc}`).then((html) =>
+        html && html.includes('creator-page') && !html.includes('Page Not Found') ? { platform: 'Patreon', category: 'social', url: `https://www.patreon.com/${handle}` } : null,
+      ),
+      // 34. GitHub Gist
+      fetchJson(`https://api.github.com/users/${enc}/gists?per_page=1`).then((arr) =>
+        Array.isArray(arr) && arr.length > 0 ? { platform: 'GitHub Gist', category: 'dev', url: `https://gist.github.com/${handle}` } : null,
+      ),
+      // 35. SourceForge
+      fetchText(`https://sourceforge.net/u/${enc}/profile/`).then((html) =>
+        html && html.includes('user-profile') && !html.includes('Error 404') ? { platform: 'SourceForge', category: 'dev', url: `https://sourceforge.net/u/${handle}/profile/` } : null,
+      ),
     ];
 
     const settled = await Promise.allSettled(probes);
@@ -177,6 +219,10 @@ export class UsernameOsintProvider extends BaseProvider {
 
     const names = Array.from(new Set(found.map((f) => f.name).filter((v): v is string => Boolean(v))));
     const avatars = Array.from(new Set(found.map((f) => f.avatar).filter((v): v is string => Boolean(v))));
+
+    const aliasPivots = names.filter(
+      (n) => /^[\w.-]{3,32}$/.test(n) && n.toLowerCase() !== handle.toLowerCase(),
+    );
 
     return {
       data: {
@@ -195,12 +241,20 @@ export class UsernameOsintProvider extends BaseProvider {
           ...(f.bio ? { bio: f.bio.slice(0, 140) } : {}),
         })),
       },
-      relatedEntities: found.slice(0, 12).map((p) => ({
-        kind: EntityKind.URL,
-        value: p.url,
-        relation: `profile_${p.platform.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-        confidence: 0.85,
-      })),
+      relatedEntities: [
+        ...found.slice(0, 12).map((p) => ({
+          kind: EntityKind.URL,
+          value: p.url,
+          relation: `profile_${p.platform.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+          confidence: 0.85,
+        })),
+        ...aliasPivots.slice(0, 3).map((alias) => ({
+          kind: EntityKind.USERNAME,
+          value: alias,
+          relation: 'alias_name',
+          confidence: 0.8,
+        })),
+      ],
       riskSignals: found.length > 0 ? [{
         type: 'username_socmint_hits',
         severity: found.length >= 5 ? ('LOW' as const) : ('INFO' as const),

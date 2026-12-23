@@ -215,6 +215,7 @@ export const api = {
   entity: async (id: string) => dossier(await request<Raw>(`/entities/${id}`)),
   entities: async (params = '') => page((await request<Raw[]>(`/entities${params}`)).map(entity)),
   enrich: (id: string, providers?: string[]) => request<{ jobId: string }>(`/entities/${id}/enrichments`, { method: 'POST', body: JSON.stringify(providers?.length ? { providers } : {}) }),
+  enrichmentStatus: (jobId: string) => request<{ id: string; state: string; progress?: number; failedReason?: string }>(`/enrichments/${jobId}`),
   graph: (id: string) => request<InvestigationGraph>(`/investigations/${id}/graph`),
   saveGraph: (id: string, data: Record<string, unknown>) => request<unknown>(`/investigations/${id}/graph`, { method: 'POST', body: JSON.stringify(data) }),
   timeline: (id: string) => request<Paginated<TimelineEvent>>(`/investigations/${id}/timeline`),

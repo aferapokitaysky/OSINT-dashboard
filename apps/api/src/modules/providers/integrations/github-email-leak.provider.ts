@@ -21,7 +21,7 @@ export class GithubEmailLeakProvider extends BaseProvider {
     const username = ctx.value.trim().replace(/^@/, '');
     const headers = { 'User-Agent': 'OSINT-Whiteboard/1.0', Accept: 'application/vnd.github+json' };
 
-    const [userRes, eventsRes] = await Promise.all([
+    const [userRes, eventsRes, reposRes] = await Promise.all([
       fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, {
         signal: AbortSignal.timeout(9_000),
         headers,
@@ -30,6 +30,10 @@ export class GithubEmailLeakProvider extends BaseProvider {
         signal: AbortSignal.timeout(9_000),
         headers,
       }),
+      fetch(`https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=3`, {
+        signal: AbortSignal.timeout(9_000),
+        headers,
+      }).catch(() => null),
     ]);
 
     if (userRes.status === 404) {
@@ -39,6 +43,7 @@ export class GithubEmailLeakProvider extends BaseProvider {
 
     const profile = (await userRes.json()) as any;
     const events = eventsRes.ok ? ((await eventsRes.json()) as any[]) : [];
+    const topRepos = reposRes?.ok ? ((await reposRes.json()) as any[]) : [];
 
     const emails = new Set<string>();
     const names = new Set<string>();
@@ -58,6 +63,29 @@ export class GithubEmailLeakProvider extends BaseProvider {
           if (c.author?.name) names.add(String(c.author.name));
         }
       }
+    }
+
+    // Also inspect latest commits of top 3 updated public repos (recovers emails missed by PushEvent)
+    if (Array.isArray(topRepos) && topRepos.length > 0) {
+      await Promise.allSettled(
+        topRepos.slice(0, 3).map(async (repo: any) => {
+          if (!repo?.full_name) return;
+          repos.add(repo.full_name);
+          const cRes = await fetch(
+            `https://api.github.com/repos/${repo.full_name}/commits?per_page=5`,
+            { signal: AbortSignal.timeout(6_000), headers },
+          );
+          if (!cRes.ok) return;
+          const commits = (await cRes.json()) as any[];
+          for (const item of Array.isArray(commits) ? commits : []) {
+            const em = String(item.commit?.author?.email || '').trim().toLowerCase();
+            if (em && em.includes('@') && !em.endsWith('@users.noreply.github.com')) {
+              emails.add(em);
+            }
+            if (item.commit?.author?.name) names.add(String(item.commit.author.name));
+          }
+        }),
+      );
     }
 
     const foundEmails = Array.from(emails);
