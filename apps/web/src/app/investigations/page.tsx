@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Folder, FolderPlus, Plus, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { getAllFolders, getBoardFolder, loadStoredFolders, saveStoredFolders } from '@/lib/folders';
+import { BOARD_TEMPLATES } from '@/lib/board-templates';
 import { BoardCard } from '@/components/dashboard/board-card';
 import { Button, EmptyState, QueryError, Skeleton } from '@/components/ui/primitives';
 
@@ -19,6 +20,7 @@ function BoardsContent() {
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [templateId, setTemplateId] = useState('blank');
   const [folderName, setFolderName] = useState('');
   const [folderTick, setFolderTick] = useState(0);
 
@@ -42,16 +44,32 @@ function BoardsContent() {
   );
 
   const createBoard = useMutation({
-    mutationFn: () =>
-      api.createInvestigation({
+    mutationFn: async () => {
+      const created = await api.createInvestigation({
         title: title.trim(),
         description: description.trim() || undefined,
         tags: activeFolder ? [`folder:${activeFolder}`] : [],
-      }),
+      });
+      const tpl = BOARD_TEMPLATES.find((t) => t.id === templateId);
+      if (tpl && tpl.notes.length > 0) {
+        await api.saveGraph(created.id, {
+          notes: tpl.notes.map((n) => ({ ...n, id: `${n.id}-${Date.now()}` })),
+          positions: {},
+          maps: [],
+          manualEdges: [],
+          hiddenIds: [],
+          cardColors: {},
+          clusters: [],
+          strokes: [],
+        }).catch(() => null);
+      }
+      return created;
+    },
     onSuccess: (created) => {
       client.invalidateQueries({ queryKey: ['investigations'] });
       setTitle('');
       setDescription('');
+      setTemplateId('blank');
       setCreatingBoard(false);
       router.push(`/investigations/${created.id}`);
     },
@@ -168,6 +186,27 @@ function BoardsContent() {
             className="field"
           />
           <Button type="submit" loading={createBoard.isPending}>Создать и открыть</Button>
+          <div className="flex flex-wrap items-center gap-1.5 md:col-span-3">
+            <span className="mr-1 text-[11px] text-zinc-500">Шаблон:</span>
+            {BOARD_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => {
+                  setTemplateId(tpl.id);
+                  if (!title.trim()) setTitle(tpl.defaultTitle);
+                }}
+                title={tpl.description}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
+                  templateId === tpl.id
+                    ? 'border-[#6c8cd5] bg-[#6c8cd5]/20 text-white font-medium'
+                    : 'border-white/[0.08] bg-[#141416] text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {tpl.name}
+              </button>
+            ))}
+          </div>
           {createBoard.isError && <p className="text-xs text-rose-300 md:col-span-3">{createBoard.error.message}</p>}
         </form>
       )}

@@ -58,10 +58,13 @@ import {
   Network,
   Box,
   FileDown,
+  Focus,
+  ClipboardList,
 } from 'lucide-react';
 import { Whiteboard3DModal } from './whiteboard-3d';
 import { GeoMapCard } from './geo-map-card';
 import { GlobalGeoMapModal } from './global-geo-map';
+import { CaseBriefingModal } from './case-briefing';
 import { buildMarkdownReport, buildPrintableHtmlReport, buildStix21Bundle } from './whiteboard-export';
 import {
   api,
@@ -241,6 +244,9 @@ export function OsintWhiteboard({
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [view3DOpen, setView3DOpen] = useState(false);
   const [globalMapOpen, setGlobalMapOpen] = useState(false);
+  const [briefingOpen, setBriefingOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [kindFilter, setKindFilter] = useState<'ALL' | 'IP' | 'DOMAIN' | 'USERNAME' | 'CRYPTO_WALLET' | 'EMAIL' | 'RISK'>('ALL');
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [livePeers, setLivePeers] = useState(1);
   const bcRef = useRef<{ ch: BroadcastChannel; peerId: string } | null>(null);
@@ -1014,6 +1020,7 @@ export function OsintWhiteboard({
         setExportModalOpen(false);
         setView3DOpen(false);
         setGlobalMapOpen(false);
+        setBriefingOpen(false);
         setLayoutMenuOpen(false);
         setHighlightedPath(null);
         setSelectedIds([]);
@@ -1408,6 +1415,24 @@ export function OsintWhiteboard({
     const visibleIds = Object.keys(geometries);
     return computeDegreeCentrality(visibleIds, allEdges);
   }, [geometries, allEdges]);
+
+  // 1-hop neighborhood set for Focus Mode (dims unrelated cards when a card is selected)
+  const focusedNeighborhood = useMemo(() => {
+    if (!focusMode || selectedIds.length === 0) return null;
+    const set = new Set<string>(selectedIds);
+    for (const e of allEdges) {
+      if (selectedSet.has(e.source)) set.add(e.target);
+      if (selectedSet.has(e.target)) set.add(e.source);
+    }
+    return set;
+  }, [focusMode, selectedIds, selectedSet, allEdges]);
+
+  const isCardDimmed = (id: string, kind?: EntityKind, riskScore?: number) => {
+    if (focusedNeighborhood && !focusedNeighborhood.has(id)) return true;
+    if (kindFilter === 'ALL') return false;
+    if (kindFilter === 'RISK') return (riskScore ?? 0) <= 0;
+    return kind !== kindFilter;
+  };
 
   function runShortestPathBetweenSelected() {
     if (selectedIds.length !== 2) return;
@@ -1916,7 +1941,7 @@ export function OsintWhiteboard({
                   onPointerDown={(e) => startCardDrag(e, node.id)}
                   onContextMenu={(e) => onCardContextMenu(e, node.id)}
                   style={{ left: pos.x, top: pos.y, width: 244 }}
-                  className={`pointer-events-auto absolute rounded-xl px-3.5 py-2.5 cursor-move ${accentBorder(node.id)} ${isPathNode
+                  className={`pointer-events-auto absolute rounded-xl px-3.5 py-2.5 cursor-move transition-opacity duration-200 ${isCardDimmed(node.id, node.kind, node.riskScore) ? 'opacity-20' : 'opacity-100'} ${accentBorder(node.id)} ${isPathNode
                       ? 'wb-card text-zinc-100 ring-2 ring-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.3)] z-20'
                       : isHub
                         ? 'wb-card text-zinc-100 ring-2 ring-[#6c8cd5] shadow-[0_0_20px_rgba(108,140,213,0.3)] z-20'
@@ -2592,6 +2617,12 @@ export function OsintWhiteboard({
           <button onClick={() => setHubMode((v) => !v)} title="Аналитика: подсветка хабов (центральность)" className={`rounded-xl p-2 transition ${hubMode ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
             <Network className="h-4 w-4" />
           </button>
+          <button onClick={() => setFocusMode((v) => !v)} title="Режим фокуса (приглушать несвязанные карточки при выборе)" className={`rounded-xl p-2 transition ${focusMode ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
+            <Focus className="h-4 w-4" />
+          </button>
+          <button onClick={() => setBriefingOpen(true)} title="Сводка расследования и следующие шаги" className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white">
+            <ClipboardList className="h-4 w-4" />
+          </button>
           <button onClick={tidyBoard} title="Привести в порядок (выстроить все блоки последовательно)" className="rounded-xl p-2 text-[#98aee2] transition hover:bg-[#5b8def]/20 hover:text-white">
             <LayoutGrid className="h-4 w-4" />
           </button>
@@ -2869,6 +2900,32 @@ export function OsintWhiteboard({
         );
       })()}
 
+      {/* Top-Left Compact Filter & Focus Bar */}
+      <div className="fixed left-4 top-20 z-30 hidden lg:left-[256px] xl:flex items-center gap-1 liquid-glass-pill rounded-full px-2 py-1 text-[11px]">
+        {(
+          [
+            ['ALL', 'Все'],
+            ['DOMAIN', 'Домены'],
+            ['IP', 'IP'],
+            ['USERNAME', 'Ники'],
+            ['CRYPTO_WALLET', 'Крипто'],
+            ['EMAIL', 'Email'],
+            ['RISK', 'Риски'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setKindFilter(key)}
+            className={`rounded-full px-2.5 py-0.5 transition ${
+              kindFilter === key ? 'bg-[#6c8cd5] text-white font-medium' : 'text-zinc-400 hover:bg-white/10 hover:text-zinc-100'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* Top-Center Push Notifications Stack */}
       {notifications.length > 0 && (
         <div className="pointer-events-none fixed left-1/2 top-16 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
@@ -2917,6 +2974,8 @@ export function OsintWhiteboard({
               <button onClick={() => { setSearchOpen(false); setHubMode((v) => !v); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Network className="h-3.5 w-3.5 text-[#6c8cd5]" /> Подсветка хабов центральности</button>
               <button onClick={() => { setSearchOpen(false); setSnapshotsModalOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><History className="h-3.5 w-3.5 text-[#6c8cd5]" /> Снимки / Версии доски</button>
               <button onClick={() => { setSearchOpen(false); tidyBoard(); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><LayoutGrid className="h-3.5 w-3.5 text-[#6c8cd5]" /> Привести в порядок</button>
+              <button onClick={() => { setSearchOpen(false); setBriefingOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><ClipboardList className="h-3.5 w-3.5 text-[#6c8cd5]" /> Сводка расследования</button>
+              <button onClick={() => { setSearchOpen(false); setFocusMode((v) => !v); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Focus className="h-3.5 w-3.5 text-[#6c8cd5]" /> Режим фокуса ({focusMode ? 'ВКЛ' : 'ВЫКЛ'})</button>
               <button onClick={() => { setSearchOpen(false); setGlobalMapOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><MapIcon className="h-3.5 w-3.5 text-[#6c8cd5]" /> Общая гео-карта ({allMaps.length})</button>
               <button onClick={() => { setSearchOpen(false); setView3DOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Box className="h-3.5 w-3.5 text-[#6c8cd5]" /> 3D Граф связей</button>
               <button onClick={() => { setSearchOpen(false); setExportModalOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><FileDown className="h-3.5 w-3.5 text-[#6c8cd5]" /> Экспорт отчёта (MD / PDF / STIX)</button>
@@ -3222,6 +3281,25 @@ export function OsintWhiteboard({
           </div>
         </div>
       )}
+      {/* Case Auto-Summary / Briefing Modal */}
+      {briefingOpen && (
+        <CaseBriefingModal
+          investigation={investigation}
+          nodes={graph.nodes.filter((n) => !hiddenIds.includes(n.id))}
+          edgesCount={allEdges.length}
+          maps={allMaps}
+          clusters={clusters}
+          hubs={centrality.hubs.map((id) => ({
+            id,
+            label: graph.nodes.find((n) => n.id === id)?.label ?? id,
+            degree: centrality.degrees[id] ?? 0,
+          }))}
+          correlationsCount={Object.keys(correlationsMap).length}
+          onFocusCard={(id) => focusCard(id)}
+          onClose={() => setBriefingOpen(false)}
+        />
+      )}
+
       {/* Global Geo Map Modal (2D/3D + Distance & Travel Time Calculator) */}
       {globalMapOpen && (
         <GlobalGeoMapModal
