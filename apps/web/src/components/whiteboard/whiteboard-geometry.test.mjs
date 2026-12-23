@@ -12,13 +12,16 @@ import {
   computeClusterLayout,
   computeDegreeCentrality,
   computeRadialLayout,
+  computeTidyLayout,
   draftBezierFromHandle,
   edgeExists,
+  estimateTravelTimes,
   extractCoords,
   extractIocsFromText,
   findShortestPath,
   flattenEntries,
   handlePosition,
+  haversineKm,
   hitTestCard,
   rectsIntersect,
   strokeToSvgPath,
@@ -209,4 +212,31 @@ test('computeRadialLayout and computeClusterLayout produce finite non-overlappin
   assert.equal(clustered.a.x, clustered.b.x);
   assert.notEqual(clustered.a.y, clustered.b.y);
   assert.notEqual(clustered.a.x, clustered.c.x);
+});
+
+test('haversineKm and estimateTravelTimes calculate Berlin-London distance accurately', () => {
+  const km = haversineKm(52.52, 13.405, 51.5074, -0.1278);
+  assert.ok(km > 900 && km < 960, `Expected ~932km, got ${km}`);
+  const times = estimateTravelTimes(km);
+  assert.ok(times.flightHours > 1.2 && times.flightHours < 2.0);
+  assert.ok(times.driveHours > 10 && times.driveHours < 13);
+});
+
+test('computeTidyLayout aligns roots, results, maps, and notes sequentially with zero overlaps', () => {
+  const pos = computeTidyLayout({
+    nodes: [
+      { id: 'd1', kind: 'DOMAIN' },
+      { id: 'ip1', kind: 'IP' },
+    ],
+    edges: [{ source: 'd1', target: 'ip1' }],
+    resultCards: [{ id: 'r1', entityId: 'd1' }, { id: 'r2', entityId: 'd1' }],
+    allMaps: [{ id: 'm1', sourceNodeId: 'r1' }],
+    notes: [{ id: 'n1' }],
+    hiddenIds: [],
+  });
+  assert.ok(pos.d1.x < pos.r1.x);
+  assert.ok(pos.r1.x < pos.m1.x);
+  assert.ok(pos.r2.y > pos.r1.y);
+  assert.ok(pos.ip1.y > pos.m1.y);
+  assert.ok(pos.n1.y > pos.r2.y);
 });

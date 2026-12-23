@@ -20,6 +20,11 @@ import { ThreatIntelProvider } from './integrations/threat-intel.provider';
 import { PhoneIntelProvider } from './integrations/phone-intel.provider';
 import { PortScanProvider } from './integrations/port-scan.provider';
 import { VpnProxyTorProvider } from './integrations/vpn-proxy-tor.provider';
+import { WebTechTrackersProvider } from './integrations/web-tech-trackers.provider';
+import { DnsblBlacklistProvider } from './integrations/dnsbl-blacklist.provider';
+import { RdapWhoisProvider } from './integrations/rdap-whois.provider';
+import { GithubEmailLeakProvider } from './integrations/github-email-leak.provider';
+import { WellKnownReconProvider } from './integrations/well-known-recon.provider';
 import { EntityKind } from '@osint/types';
 
 @Injectable()
@@ -56,6 +61,11 @@ export class ProviderRegistry implements OnModuleInit {
     this.register(new PhoneIntelProvider());
     this.register(new PortScanProvider());
     this.register(new VpnProxyTorProvider());
+    this.register(new WebTechTrackersProvider());
+    this.register(new DnsblBlacklistProvider());
+    this.register(new RdapWhoisProvider());
+    this.register(new GithubEmailLeakProvider());
+    this.register(new WellKnownReconProvider());
   }
 
   private register(provider: BaseProvider) {

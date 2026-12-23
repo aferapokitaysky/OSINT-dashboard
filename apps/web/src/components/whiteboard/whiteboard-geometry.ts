@@ -489,4 +489,128 @@ export function computeClusterLayout(
   return out;
 }
 
+/**
+ * Great-circle Haversine distance between two lat/lon coordinates in kilometers.
+ */
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((R * c).toFixed(1));
+}
+
+export function estimateTravelTimes(km: number): { flightHours: number; driveHours: number } {
+  // Commercial jet ~850 km/h (+0.5h takeoff/landing), car ~80 km/h
+  const flightHours = km < 10 ? 0 : Number((km / 850 + 0.5).toFixed(1));
+  const driveHours = Number((km / 80).toFixed(1));
+  return { flightHours, driveHours };
+}
+
+/**
+ * Clean, strictly sequential non-overlapping "Привести в порядок" (Tidy) layout:
+ * Places each primary entity in Column 1, its OSINT result cards stacked neatly in Column 2,
+ * its maps & related discovered entities aligned in Column 3, and notes in a tidy bottom row.
+ */
+export function computeTidyLayout(params: {
+  nodes: Array<{ id: string; kind: string }>;
+  edges: Array<{ source: string; target: string }>;
+  resultCards: Array<{ id: string; entityId: string }>;
+  allMaps: Array<{ id: string; sourceNodeId?: string }>;
+  notes: Array<{ id: string }>;
+  hiddenIds: string[];
+}): Record<string, { x: number; y: number }> {
+  const hidden = new Set(params.hiddenIds);
+  const visibleNodes = params.nodes.filter((n) => !hidden.has(n.id));
+  const incomingCount = new Map<string, number>();
+  for (const n of visibleNodes) incomingCount.set(n.id, 0);
+  for (const e of params.edges) {
+    if (incomingCount.has(e.target) && e.source !== e.target) {
+      incomingCount.set(e.target, (incomingCount.get(e.target) ?? 0) + 1);
+    }
+  }
+
+  // Roots = entities with 0 incoming auto-edges (or all if cyclic)
+  let roots = visibleNodes.filter((n) => (incomingCount.get(n.id) ?? 0) === 0);
+  if (roots.length === 0) roots = visibleNodes;
+
+  const out: Record<string, { x: number; y: number }> = {};
+  const placed = new Set<string>();
+  const col1X = 80;
+  const col2X = 410;
+  const col3X = 830;
+  let cursorY = 80;
+
+  for (const root of roots) {
+    const myResults = params.resultCards.filter((r) => r.entityId === root.id && !hidden.has(r.id));
+    const myResultIds = new Set(myResults.map((r) => r.id));
+    const myMaps = params.allMaps.filter(
+      (m) => !hidden.has(m.id) && (m.sourceNodeId === root.id || (m.sourceNodeId && myResultIds.has(m.sourceNodeId))),
+    );
+    const myRelated = params.edges
+      .filter((e) => e.source === root.id && !placed.has(e.target) && !hidden.has(e.target) && e.target !== root.id)
+      .map((e) => e.target)
+      .filter((tid, idx, arr) => arr.indexOf(tid) === idx && !roots.some((r) => r.id === tid));
+
+    const resultsH = Math.max(1, myResults.length) * 230;
+    const col3H = myMaps.length * 255 + myRelated.length * 98;
+    const blockH = Math.max(110, resultsH, col3H);
+
+    // Center root vertically relative to its block
+    out[root.id] = { x: col1X, y: Math.round(cursorY + Math.min(80, (blockH - 76) / 2)) };
+    placed.add(root.id);
+
+    myResults.forEach((r, idx) => {
+      out[r.id] = { x: col2X, y: cursorY + idx * 230 };
+      placed.add(r.id);
+    });
+
+    let c3Y = cursorY;
+    for (const m of myMaps) {
+      out[m.id] = { x: col3X, y: c3Y };
+      placed.add(m.id);
+      c3Y += 255;
+    }
+    for (const relId of myRelated) {
+      out[relId] = { x: col3X, y: c3Y };
+      placed.add(relId);
+      c3Y += 98;
+    }
+
+    cursorY += blockH + 56;
+  }
+
+  // Place any remaining unplaced nodes cleanly in a row
+  const remainingNodes = visibleNodes.filter((n) => !placed.has(n.id));
+  remainingNodes.forEach((n, idx) => {
+    out[n.id] = { x: col1X + (idx % 4) * 290, y: cursorY + Math.floor(idx / 4) * 110 };
+    placed.add(n.id);
+  });
+  if (remainingNodes.length > 0) {
+    cursorY += Math.ceil(remainingNodes.length / 4) * 110 + 48;
+  }
+
+  // Place standalone maps & notes in neat horizontal grid below
+  const remainingMaps = params.allMaps.filter((m) => !hidden.has(m.id) && !placed.has(m.id));
+  remainingMaps.forEach((m, idx) => {
+    out[m.id] = { x: col1X + (idx % 3) * 340, y: cursorY + Math.floor(idx / 3) * 255 };
+    placed.add(m.id);
+  });
+  if (remainingMaps.length > 0) {
+    cursorY += Math.ceil(remainingMaps.length / 3) * 255 + 48;
+  }
+
+  const visibleNotes = params.notes.filter((n) => !hidden.has(n.id) && !placed.has(n.id));
+  visibleNotes.forEach((n, idx) => {
+    out[n.id] = { x: col1X + (idx % 4) * 290, y: cursorY + Math.floor(idx / 4) * 210 };
+    placed.add(n.id);
+  });
+
+  return out;
+}
+
 export type { BoardStroke };

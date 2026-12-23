@@ -61,6 +61,7 @@ import {
 } from 'lucide-react';
 import { Whiteboard3DModal } from './whiteboard-3d';
 import { GeoMapCard } from './geo-map-card';
+import { GlobalGeoMapModal } from './global-geo-map';
 import { buildMarkdownReport, buildPrintableHtmlReport, buildStix21Bundle } from './whiteboard-export';
 import {
   api,
@@ -90,6 +91,7 @@ import {
   computeClusterLayout,
   computeDegreeCentrality,
   computeRadialLayout,
+  computeTidyLayout,
   draftBezierFromHandle,
   extractCoords,
   extractIocsFromText,
@@ -238,6 +240,7 @@ export function OsintWhiteboard({
   const [pivotBusyId, setPivotBusyId] = useState<string | null>(null);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [view3DOpen, setView3DOpen] = useState(false);
+  const [globalMapOpen, setGlobalMapOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [livePeers, setLivePeers] = useState(1);
   const bcRef = useRef<{ ch: BroadcastChannel; peerId: string } | null>(null);
@@ -961,6 +964,7 @@ export function OsintWhiteboard({
         setSnapshotsModalOpen(false);
         setExportModalOpen(false);
         setView3DOpen(false);
+        setGlobalMapOpen(false);
         setLayoutMenuOpen(false);
         setHighlightedPath(null);
         setSelectedIds([]);
@@ -1284,11 +1288,22 @@ export function OsintWhiteboard({
       const basePos = pos ?? { x: Math.round((-pan.x + 360) / zoom), y: Math.round((-pan.y + 220) / zoom) };
       const noteId = `file-${Date.now()}`;
       const metaLines = Object.entries(report.metadata).map(([k, v]) => `${k}: ${v}`);
+      const isImage = report.format === 'JPEG' || report.format === 'PNG';
       const bodyLines = [
         `Формат: ${report.format} · ${(report.sizeBytes / 1024).toFixed(1)} КБ`,
         `SHA-256: ${report.sha256}`,
         `MD5: ${report.md5}`,
         ...(metaLines.length ? ['', ...metaLines] : ['', 'EXIF/документ-метаданные не обнаружены']),
+        ...(isImage
+          ? [
+              '',
+              'Reverse Image Search Launchpad:',
+              '• Google Lens: https://lens.google.com/',
+              '• Yandex Images: https://yandex.ru/images/',
+              '• TinEye: https://tineye.com/',
+              '• Bing Visual: https://www.bing.com/visualsearch',
+            ]
+          : []),
       ];
       const newNote: BoardNote = {
         id: noteId,
@@ -1357,7 +1372,28 @@ export function OsintWhiteboard({
     showToast(`Кратчайший путь: ${path.edgeIds.length} переходов`);
   }
 
-  function applyLayoutMode(mode: 'hierarchy' | 'radial' | 'cluster') {
+  function tidyBoard() {
+    pushHistory();
+    const nextPos = computeTidyLayout({
+      nodes: graph.nodes,
+      edges: graph.edges,
+      resultCards,
+      allMaps,
+      notes,
+      hiddenIds,
+    });
+    setPositions(nextPos);
+    void saveImmediately({ positions: nextPos });
+    setTimeout(() => fitToView(false), 60);
+    showToast('Доска приведена в порядок');
+  }
+
+  function applyLayoutMode(mode: 'hierarchy' | 'radial' | 'cluster' | 'tidy') {
+    if (mode === 'tidy') {
+      tidyBoard();
+      setLayoutMenuOpen(false);
+      return;
+    }
     pushHistory();
     const visibleIds = Object.keys(geometries);
     const allEdges = [...graph.edges, ...manualEdges];
@@ -1999,6 +2035,20 @@ export function OsintWhiteboard({
                   </div>
                 </div>
                 <div onPointerDown={(e) => e.stopPropagation()} className="wb-scroll max-h-[155px] overflow-y-auto px-3 py-2 text-[11px] select-text cursor-text">
+                  {(() => {
+                    const rawData = rc.result.data as Record<string, unknown> | undefined;
+                    const shot = typeof rawData?.screenshot_url === 'string'
+                      ? rawData.screenshot_url
+                      : typeof rawData?.urlscan_screenshot === 'string'
+                      ? rawData.urlscan_screenshot
+                      : null;
+                    if (!shot || showRaw) return null;
+                    return (
+                      <a href={shot} target="_blank" rel="noopener noreferrer" className="mb-2 block overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                        <img src={shot} alt={rc.entityValue} className="h-24 w-full object-cover object-top" loading="lazy" />
+                      </a>
+                    );
+                  })()}
                   {rc.result.error ? (
                     <p className="text-rose-300/90 font-mono text-[10px]">{rc.result.error}</p>
                   ) : showRaw ? (
@@ -2477,18 +2527,30 @@ export function OsintWhiteboard({
           <button onClick={() => setHubMode((v) => !v)} title="Аналитика: подсветка хабов (центральность)" className={`rounded-xl p-2 transition ${hubMode ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
             <Network className="h-4 w-4" />
           </button>
+          <button onClick={tidyBoard} title="Привести в порядок (выстроить все блоки последовательно)" className="rounded-xl p-2 text-[#98aee2] transition hover:bg-[#5b8def]/20 hover:text-white">
+            <LayoutGrid className="h-4 w-4" />
+          </button>
           <div className="relative">
             <button onClick={() => setLayoutMenuOpen((v) => !v)} title="Режимы раскладки графа" className={`rounded-xl p-2 transition ${layoutMenuOpen ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
               <Compass className="h-4 w-4" />
             </button>
             {layoutMenuOpen && (
-              <div className="liquid-glass-pill absolute right-12 top-0 z-40 w-44 rounded-xl p-1.5 text-xs text-zinc-200">
+              <div className="liquid-glass-pill absolute right-12 top-0 z-40 w-48 rounded-xl p-1.5 text-xs text-zinc-200">
+                <button onClick={() => applyLayoutMode('tidy')} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-[#98aee2] hover:bg-white/10">Привести в порядок</button>
                 <button onClick={() => applyLayoutMode('hierarchy')} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10">Иерархия (дерево)</button>
                 <button onClick={() => applyLayoutMode('radial')} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10">Радиальная</button>
                 <button onClick={() => applyLayoutMode('cluster')} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10">По кластерам</button>
               </div>
             )}
           </div>
+          <button onClick={() => setGlobalMapOpen(true)} title={`Общая гео-карта расследования (${allMaps.length})`} className="relative rounded-xl p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white">
+            <MapIcon className="h-4 w-4" />
+            {allMaps.length > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#6c8cd5] px-1 font-mono text-[9px] font-bold text-white">
+                {allMaps.length}
+              </span>
+            )}
+          </button>
           <button onClick={() => setSnapshotsModalOpen((v) => !v)} title="Снимки / Версии доски" className={`rounded-xl p-2 transition ${snapshotsModalOpen ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
             <History className="h-4 w-4" />
           </button>
@@ -2775,6 +2837,8 @@ export function OsintWhiteboard({
               <button onClick={() => { setSearchOpen(false); applyLayoutMode('radial'); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Compass className="h-3.5 w-3.5 text-[#6c8cd5]" /> Радиальная раскладка</button>
               <button onClick={() => { setSearchOpen(false); setHubMode((v) => !v); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Network className="h-3.5 w-3.5 text-[#6c8cd5]" /> Подсветка хабов центральности</button>
               <button onClick={() => { setSearchOpen(false); setSnapshotsModalOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><History className="h-3.5 w-3.5 text-[#6c8cd5]" /> Снимки / Версии доски</button>
+              <button onClick={() => { setSearchOpen(false); tidyBoard(); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><LayoutGrid className="h-3.5 w-3.5 text-[#6c8cd5]" /> Привести в порядок</button>
+              <button onClick={() => { setSearchOpen(false); setGlobalMapOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><MapIcon className="h-3.5 w-3.5 text-[#6c8cd5]" /> Общая гео-карта ({allMaps.length})</button>
               <button onClick={() => { setSearchOpen(false); setView3DOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Box className="h-3.5 w-3.5 text-[#6c8cd5]" /> 3D Граф связей</button>
               <button onClick={() => { setSearchOpen(false); setExportModalOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><FileDown className="h-3.5 w-3.5 text-[#6c8cd5]" /> Экспорт отчёта (MD / PDF / STIX)</button>
             </div>
@@ -3079,6 +3143,15 @@ export function OsintWhiteboard({
           </div>
         </div>
       )}
+      {/* Global Geo Map Modal (2D/3D + Distance & Travel Time Calculator) */}
+      {globalMapOpen && (
+        <GlobalGeoMapModal
+          maps={allMaps}
+          onFocusCard={(id) => focusCard(id)}
+          onClose={() => setGlobalMapOpen(false)}
+        />
+      )}
+
       {/* 3D Interactive Graph Modal */}
       {view3DOpen && (
         <Whiteboard3DModal
