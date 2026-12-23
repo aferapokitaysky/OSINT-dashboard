@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/logo-0xdash.png" alt="0xDash" width="320" />
+  <img src="docs/assets/banner-0xdash.jpg" alt="0xDash — OSINT Workspace" width="100%" />
 </p>
 
 # 0xDash

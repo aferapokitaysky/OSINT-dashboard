@@ -86,6 +86,16 @@ export default function Home() {
         </button>
       </div>
 
+      {/* 0xDash Hero Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-white/[0.07] bg-[#141416] shadow-[0_16px_40px_-20px_rgba(0,0,0,0.85)]">
+        <img
+          src="/banner-0xdash.jpg"
+          alt="0xDash — OSINT Workspace"
+          className="h-32 w-full object-cover object-center sm:h-40 md:h-44 select-none"
+        />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#141416]/50 via-transparent to-transparent" />
+      </div>
+
       {/* 3 Top Widgets Row (matches Screenshot 1) */}
       <section className="grid gap-4 lg:grid-cols-[1.55fr_0.9fr_0.95fr]">
         {/* Widget 1: Активность по кейсам */}
