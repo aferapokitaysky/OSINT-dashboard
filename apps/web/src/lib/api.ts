@@ -62,6 +62,24 @@ export interface FileIntelReport {
   gps?: { lat: number; lng: number; altitude?: number };
   entityId: string;
 }
+export interface BoardSavedSnapshot {
+  id: string;
+  name: string;
+  createdAt: string;
+  nodeCount: number;
+  edgeCount: number;
+  state: {
+    positions: Record<string, { x: number; y: number }>;
+    notes: BoardNote[];
+    maps: BoardMapCard[];
+    manualEdges: GraphEdge[];
+    hiddenIds: string[];
+    cardColors: Record<string, string>;
+    cardConfidence: Record<string, number>;
+    clusters: BoardCluster[];
+    strokes: BoardStroke[];
+  };
+}
 export interface InvestigationGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -74,6 +92,7 @@ export interface InvestigationGraph {
   cardConfidence?: Record<string, number>;
   clusters?: BoardCluster[];
   strokes?: BoardStroke[];
+  snapshots?: BoardSavedSnapshot[];
   zoom?: number;
   pan?: { x: number; y: number };
 }
@@ -199,6 +218,9 @@ export const api = {
   graph: (id: string) => request<InvestigationGraph>(`/investigations/${id}/graph`),
   saveGraph: (id: string, data: Record<string, unknown>) => request<unknown>(`/investigations/${id}/graph`, { method: 'POST', body: JSON.stringify(data) }),
   timeline: (id: string) => request<Paginated<TimelineEvent>>(`/investigations/${id}/timeline`),
+  correlations: (id: string) => request<{ correlations: Record<string, Array<{ id: string; title: string }>> }>(`/investigations/${id}/correlations`),
+  runPivotPlaybook: (investigationId: string, entityId: string) =>
+    request<{ rootEntityId: string; queuedCount: number; entityIds: string[] }>(`/investigations/${investigationId}/pivot/${entityId}`, { method: 'POST' }),
   providers: () => request<Provider[]>('/providers'),
   evidence: (investigationId: string) => request<Paginated<Evidence>>(`/investigations/${investigationId}/evidence`),
   uploadEvidence: (investigationId: string, file: File) => { const form = new FormData(); form.append('file', file); return request<Evidence>(`/investigations/${investigationId}/evidence/files`, { method: 'POST', body: form }); },

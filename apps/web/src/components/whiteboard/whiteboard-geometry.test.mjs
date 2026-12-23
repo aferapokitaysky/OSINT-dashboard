@@ -9,10 +9,14 @@ import {
   bezierPath,
   buildOsintQueries,
   computeAutoLayout,
+  computeClusterLayout,
+  computeDegreeCentrality,
+  computeRadialLayout,
   draftBezierFromHandle,
   edgeExists,
   extractCoords,
   extractIocsFromText,
+  findShortestPath,
   flattenEntries,
   handlePosition,
   hitTestCard,
@@ -151,4 +155,58 @@ test('extractIocsFromText extracts IPs, emails, URLs, domains, hashes, and crypt
   assert.ok(iocs.some((i) => i.kind === 'HASH' && i.value === 'd41d8cd98f00b204e9800998ecf8427e'));
   // Deduplicated IP
   assert.equal(iocs.filter((i) => i.kind === 'IP').length, 1);
+});
+
+test('findShortestPath finds minimal undirected path and returns null when disconnected', () => {
+  const edges = [
+    { id: 'e1', source: 'a', target: 'b' },
+    { id: 'e2', source: 'b', target: 'c' },
+    { id: 'e3', source: 'c', target: 'd' },
+    { id: 'e4', source: 'a', target: 'd' },
+  ];
+  const direct = findShortestPath(edges, 'a', 'd');
+  assert.deepEqual(direct, { nodeIds: ['a', 'd'], edgeIds: ['e4'] });
+
+  const twoHop = findShortestPath(edges, 'b', 'd');
+  assert.equal(twoHop?.edgeIds.length, 2);
+  assert.equal(twoHop?.nodeIds[0], 'b');
+  assert.equal(twoHop?.nodeIds[2], 'd');
+
+  const none = findShortestPath(edges, 'a', 'z');
+  assert.equal(none, null);
+});
+
+test('computeDegreeCentrality identifies top hubs', () => {
+  const res = computeDegreeCentrality(
+    ['hub', 'n1', 'n2', 'n3', 'leaf'],
+    [
+      { source: 'hub', target: 'n1' },
+      { source: 'hub', target: 'n2' },
+      { source: 'hub', target: 'n3' },
+      { source: 'n1', target: 'leaf' },
+    ],
+  );
+  assert.equal(res.degrees.hub, 3);
+  assert.equal(res.maxDegree, 3);
+  assert.equal(res.hubs[0], 'hub');
+});
+
+test('computeRadialLayout and computeClusterLayout produce finite non-overlapping coordinates', () => {
+  const radial = computeRadialLayout(
+    ['a', 'b', 'c', 'd'],
+    [
+      { source: 'a', target: 'b' },
+      { source: 'a', target: 'c' },
+      { source: 'c', target: 'd' },
+    ],
+    'a',
+  );
+  assert.equal(Object.keys(radial).length, 4);
+  assert.notDeepEqual(radial.a, radial.b);
+  assert.notDeepEqual(radial.b, radial.c);
+
+  const clustered = computeClusterLayout(['a', 'b', 'c'], [{ id: 'cl1', cardIds: ['a', 'b'] }]);
+  assert.equal(clustered.a.x, clustered.b.x);
+  assert.notEqual(clustered.a.y, clustered.b.y);
+  assert.notEqual(clustered.a.x, clustered.c.x);
 });

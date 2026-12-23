@@ -111,4 +111,22 @@ export class InvestigationsController {
   getTimeline(@Param('id') id: string, @Req() req: Request) {
     return this.investigationsService.getTimeline(id, req.user as any);
   }
+
+  @Get(':id/correlations')
+  @Roles(Role.ADMIN, Role.ANALYST, Role.VIEWER)
+  @ApiOperation({ summary: 'Find cross-case entity correlations with other accessible investigations' })
+  getCorrelations(@Param('id') id: string, @Req() req: Request) {
+    return this.investigationsService.getCorrelations(id, req.user as any);
+  }
+
+  @Post(':id/pivot/:entityId')
+  @Roles(Role.ADMIN, Role.ANALYST)
+  @ApiOperation({ summary: 'Run deep Pivot Playbook across an entity and its linked neighbors (capped)' })
+  runPivotPlaybook(
+    @Param('id') id: string,
+    @Param('entityId') entityId: string,
+    @Req() req: Request,
+  ) {
+    return this.investigationsService.runPivotPlaybook(id, entityId, req.user as any);
+  }
 }

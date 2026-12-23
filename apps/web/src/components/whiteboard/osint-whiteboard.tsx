@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
   Pointer,
@@ -51,6 +51,11 @@ import {
   Boxes,
   Database,
   FileText,
+  Zap,
+  GitBranch,
+  History,
+  Compass,
+  Network,
 } from 'lucide-react';
 import {
   api,
@@ -58,6 +63,7 @@ import {
   type BoardCluster,
   type BoardMapCard,
   type BoardNote,
+  type BoardSavedSnapshot,
   type BoardStroke,
   type EntityKind,
   type Evidence,
@@ -76,9 +82,13 @@ import {
   bezierPath,
   buildOsintQueries,
   computeAutoLayout,
+  computeClusterLayout,
+  computeDegreeCentrality,
+  computeRadialLayout,
   draftBezierFromHandle,
   extractCoords,
   extractIocsFromText,
+  findShortestPath,
   flattenEntries,
   hitTestCard,
   rectsIntersect,
@@ -214,6 +224,22 @@ export function OsintWhiteboard({
   const [fileIntelTargetPos, setFileIntelTargetPos] = useState<{ x: number; y: number } | null>(null);
   const [fileDragOver, setFileDragOver] = useState(false);
 
+  // Analytics, Snapshots & Correlations
+  const [savedSnapshots, setSavedSnapshots] = useState<BoardSavedSnapshot[]>(() => graph.snapshots ?? []);
+  const [snapshotsModalOpen, setSnapshotsModalOpen] = useState(false);
+  const [snapshotNameDraft, setSnapshotNameDraft] = useState('');
+  const [hubMode, setHubMode] = useState(false);
+  const [highlightedPath, setHighlightedPath] = useState<{ nodeIds: string[]; edgeIds: string[] } | null>(null);
+  const [pivotBusyId, setPivotBusyId] = useState<string | null>(null);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+
+  const correlationsQuery = useQuery({
+    queryKey: ['correlations', investigation.id],
+    queryFn: () => api.correlations(investigation.id),
+    staleTime: 60_000,
+  });
+  const correlationsMap = correlationsQuery.data?.correlations ?? {};
+
   // Undo / Redo stacks
   const [past, setPast] = useState<BoardSnapshot[]>([]);
   const [future, setFuture] = useState<BoardSnapshot[]>([]);
@@ -321,7 +347,7 @@ export function OsintWhiteboard({
   );
 
   const saveImmediately = useCallback(
-    async (next: Partial<BoardSnapshot> & { zoom?: number; pan?: { x: number; y: number } }) => {
+    async (next: Partial<BoardSnapshot> & { snapshots?: BoardSavedSnapshot[]; zoom?: number; pan?: { x: number; y: number } }) => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       setSaveStatus('saving');
       try {
@@ -335,6 +361,7 @@ export function OsintWhiteboard({
           cardConfidence: next.cardConfidence ?? cardConfidence,
           clusters: next.clusters ?? clusters,
           strokes: next.strokes ?? strokes,
+          snapshots: next.snapshots ?? savedSnapshots,
           zoom: next.zoom ?? zoom,
           pan: next.pan ?? pan,
         });
@@ -343,7 +370,7 @@ export function OsintWhiteboard({
         setSaveStatus('idle');
       }
     },
-    [investigation.id, positions, notes, maps, manualEdges, hiddenIds, cardColors, cardConfidence, clusters, strokes, zoom, pan],
+    [investigation.id, positions, notes, maps, manualEdges, hiddenIds, cardColors, cardConfidence, clusters, strokes, savedSnapshots, zoom, pan],
   );
 
   const applySnapshot = useCallback((snap: BoardSnapshot) => {
@@ -1198,11 +1225,10 @@ export function OsintWhiteboard({
 
   async function handleFileIntelUpload(file: File, pos?: { x: number; y: number }) {
     if (file.size > 10 * 1024 * 1024) {
-      setStatusBanner('Файл больше 10 МБ — выберите файл поменьше.');
-      setTimeout(() => setStatusBanner(null), 3500);
+      showToast('Файл больше 10 МБ — выберите файл поменьше.');
       return;
     }
-    setStatusBanner(`Анализ метаданных: ${file.name}…`);
+    showToast(`Анализ метаданных: ${file.name}…`);
     try {
       const report = await api.analyzeFileMetadata(investigation.id, file);
       const basePos = pos ?? { x: Math.round((-pan.x + 360) / zoom), y: Math.round((-pan.y + 220) / zoom) };
@@ -1217,7 +1243,7 @@ export function OsintWhiteboard({
       const newNote: BoardNote = {
         id: noteId,
         title: `Файл: ${report.filename}`,
-        text: bodyLines.join('\n'),
+        body: bodyLines.join('\n'),
         x: basePos.x,
         y: basePos.y,
         color: report.gps ? 'emerald' : 'slate',
@@ -1231,9 +1257,9 @@ export function OsintWhiteboard({
       if (report.gps) {
         const mapId = `map-exif-${Date.now()}`;
         const mapPos = { x: basePos.x + 320, y: basePos.y };
-        nextMaps = [...maps, { id: mapId, label: `${report.filename} (GPS EXIF)`, lat: report.gps.lat, lng: report.gps.lng, x: mapPos.x, y: mapPos.y }];
+        nextMaps = [...maps, { id: mapId, label: `${report.filename} (GPS EXIF)`, lat: report.gps.lat, lon: report.gps.lng, x: mapPos.x, y: mapPos.y }];
         nextPositions[mapId] = mapPos;
-        nextEdges = addUniqueEdge(manualEdges, { id: `me-${Date.now()}`, source: noteId, target: mapId, relation: 'gps_exif' });
+        nextEdges = addUniqueEdge(manualEdges, noteId, mapId, 'gps_exif');
       }
 
       setNotes(nextNotes);
@@ -1241,14 +1267,95 @@ export function OsintWhiteboard({
       setManualEdges(nextEdges);
       setPositions(nextPositions);
       setSelectedIds([noteId]);
-      saveImmediately({ notes: nextNotes, maps: nextMaps, manualEdges: nextEdges, positions: nextPositions });
+      void saveImmediately({ notes: nextNotes, maps: nextMaps, manualEdges: nextEdges, positions: nextPositions });
       onRefresh();
-      setStatusBanner(report.gps ? `EXIF + GPS (${report.gps.lat}, ${report.gps.lng}) добавлены на доску` : `Метаданные ${report.filename} извлечены`);
-      setTimeout(() => setStatusBanner(null), 3500);
+      showToast(report.gps ? `EXIF + GPS (${report.gps.lat}, ${report.gps.lng}) добавлены на доску` : `Метаданные ${report.filename} извлечены`);
     } catch (err) {
-      setStatusBanner(`Ошибка анализа файла: ${(err as Error).message}`);
-      setTimeout(() => setStatusBanner(null), 4000);
+      showToast(`Ошибка анализа файла: ${(err as Error).message}`);
     }
+  }
+
+  async function runPivot(entityId: string) {
+    setPivotBusyId(entityId);
+    showToast('Запуск Pivot Playbook (глубокий скан)…');
+    try {
+      const res = await api.runPivotPlaybook(investigation.id, entityId);
+      showToast(`Pivot Playbook: запущено обогащение для ${res.queuedCount} узлов`);
+      setTimeout(() => onRefresh(), 2500);
+      setTimeout(() => onRefresh(), 6500);
+    } catch (err) {
+      showToast(`Ошибка Pivot: ${(err as Error).message}`);
+    } finally {
+      setPivotBusyId(null);
+    }
+  }
+
+  const centrality = useMemo(() => {
+    const visibleIds = Object.keys(geometries);
+    const allEdges = [...graph.edges, ...manualEdges];
+    return computeDegreeCentrality(visibleIds, allEdges);
+  }, [geometries, graph.edges, manualEdges]);
+
+  function runShortestPathBetweenSelected() {
+    if (selectedIds.length !== 2) return;
+    const allEdges = [...graph.edges, ...manualEdges].map((e, idx) => ({
+      id: e.id || `edge-${idx}-${e.source}-${e.target}`,
+      source: e.source,
+      target: e.target,
+    }));
+    const path = findShortestPath(allEdges, selectedIds[0], selectedIds[1]);
+    if (!path) {
+      setHighlightedPath(null);
+      showToast('Путь между выбранными карточками не найден');
+      return;
+    }
+    setHighlightedPath(path);
+    showToast(`Кратчайший путь: ${path.edgeIds.length} переходов`);
+  }
+
+  function applyLayoutMode(mode: 'hierarchy' | 'radial' | 'cluster') {
+    pushHistory();
+    const visibleIds = Object.keys(geometries);
+    const allEdges = [...graph.edges, ...manualEdges];
+    let nextPos: Record<string, { x: number; y: number }>;
+    if (mode === 'radial') {
+      nextPos = computeRadialLayout(visibleIds, allEdges, primarySelectedId ?? undefined);
+      showToast('Радиальная раскладка применена');
+    } else if (mode === 'cluster') {
+      nextPos = computeClusterLayout(visibleIds, clusters);
+      showToast('Раскладка по кластерам применена');
+    } else {
+      autoLayout();
+      setLayoutMenuOpen(false);
+      return;
+    }
+    setPositions((prev) => ({ ...prev, ...nextPos }));
+    void saveImmediately({ positions: { ...positions, ...nextPos } });
+    setLayoutMenuOpen(false);
+  }
+
+  function createNamedSnapshot() {
+    const label = snapshotNameDraft.trim() || `Снимок #${savedSnapshots.length + 1}`;
+    const snap: BoardSavedSnapshot = {
+      id: `snap-${Date.now()}`,
+      name: label,
+      createdAt: new Date().toISOString(),
+      nodeCount: Object.keys(geometries).length,
+      edgeCount: graph.edges.length + manualEdges.length,
+      state: { positions, notes, maps, manualEdges, hiddenIds, cardColors, cardConfidence, clusters, strokes },
+    };
+    const next = [snap, ...savedSnapshots].slice(0, 20);
+    setSavedSnapshots(next);
+    setSnapshotNameDraft('');
+    void saveImmediately({ snapshots: next });
+    showToast(`Снимок «${label}» сохранён`);
+  }
+
+  function restoreNamedSnapshot(snap: BoardSavedSnapshot) {
+    pushHistory();
+    applySnapshot(snap.state);
+    setSnapshotsModalOpen(false);
+    showToast(`Восстановлен снимок «${snap.name}»`);
   }
 
   function renderHandles(id: string) {
@@ -1664,6 +1771,11 @@ export function OsintWhiteboard({
               const showSingleToolbar = primarySelectedId === node.id;
               const Icon = kindIcon(node.kind);
               const isEnriching = Boolean(enrichingIds[node.id]);
+              const isPivotBusy = pivotBusyId === node.id;
+              const isPathNode = Boolean(highlightedPath?.nodeIds.includes(node.id));
+              const isHub = hubMode && centrality.hubs.includes(node.id);
+              const deg = centrality.degrees[node.id] ?? 0;
+              const crossCases = correlationsMap[node.id] ?? [];
 
               return (
                 <div
@@ -1672,7 +1784,11 @@ export function OsintWhiteboard({
                   onContextMenu={(e) => onCardContextMenu(e, node.id)}
                   style={{ left: pos.x, top: pos.y, width: 244 }}
                   className={`pointer-events-auto absolute rounded-xl px-3.5 py-2.5 cursor-move ${accentBorder(node.id)} ${
-                    selected
+                    isPathNode
+                      ? 'wb-card text-zinc-100 ring-2 ring-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.3)] z-20'
+                      : isHub
+                      ? 'wb-card text-zinc-100 ring-2 ring-[#6c8cd5] shadow-[0_0_20px_rgba(108,140,213,0.3)] z-20'
+                      : selected
                       ? 'bg-[#f4f5f8] text-[#111216] wb-card-selected z-20'
                       : isDropHover(node.id)
                       ? 'wb-card text-zinc-100 ring-2 ring-[#5b8def] z-20'
@@ -1694,6 +1810,15 @@ export function OsintWhiteboard({
                       >
                         {isEnriching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                         <span>Проверить</span>
+                      </button>
+                      <button
+                        onClick={() => void runPivot(node.id)}
+                        disabled={isPivotBusy}
+                        title="Pivot Playbook: глубокий авто-скан узла и соседей"
+                        className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-amber-300 transition hover:bg-amber-400/20"
+                      >
+                        {isPivotBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+                        <span>Pivot</span>
                       </button>
                       <span className="mx-0.5 h-3.5 w-px bg-white/10" />
                       <button
@@ -1731,6 +1856,21 @@ export function OsintWhiteboard({
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
+                      {hubMode && deg > 0 && (
+                        <span title={`Степень связности: ${deg}`} className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${isHub ? 'bg-[#6c8cd5]/30 text-[#bacaee]' : 'bg-white/10 text-zinc-400'}`}>
+                          deg {deg}
+                        </span>
+                      )}
+                      {crossCases.length > 0 && (
+                        <Link
+                          href={`/investigations/${crossCases[0].id}`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          title={`Пересечение в других досках: ${crossCases.map((c) => c.title).join(', ')}`}
+                          className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-amber-300 hover:bg-amber-500/35"
+                        >
+                          +{crossCases.length} кейс
+                        </Link>
+                      )}
                       {isEnriching && <Loader2 className="h-3 w-3 animate-spin text-[#5b8def]" />}
                       {cardConfidence[node.id] !== undefined && (
                         <span
@@ -2295,7 +2435,41 @@ export function OsintWhiteboard({
           <button onClick={() => setDrawerTab((t) => (t === 'timeline' ? 'none' : 'timeline'))} title="История / Таймлайн" className={`rounded-xl p-2 transition ${drawerTab === 'timeline' ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
             <Clock className="h-4 w-4" />
           </button>
+          <button onClick={() => setHubMode((v) => !v)} title="Аналитика: подсветка хабов (центральность)" className={`rounded-xl p-2 transition ${hubMode ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
+            <Network className="h-4 w-4" />
+          </button>
+          <div className="relative">
+            <button onClick={() => setLayoutMenuOpen((v) => !v)} title="Режимы раскладки графа" className={`rounded-xl p-2 transition ${layoutMenuOpen ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
+              <Compass className="h-4 w-4" />
+            </button>
+            {layoutMenuOpen && (
+              <div className="liquid-glass-pill absolute right-12 top-0 z-40 w-44 rounded-xl p-1.5 text-xs text-zinc-200">
+                <button onClick={() => applyLayoutMode('hierarchy')} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10">Иерархия (дерево)</button>
+                <button onClick={() => applyLayoutMode('radial')} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10">Радиальная</button>
+                <button onClick={() => applyLayoutMode('cluster')} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-white/10">По кластерам</button>
+              </div>
+            )}
+          </div>
+          <button onClick={() => setSnapshotsModalOpen((v) => !v)} title="Снимки / Версии доски" className={`rounded-xl p-2 transition ${snapshotsModalOpen ? 'bg-[#5b8def]/25 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'}`}>
+            <History className="h-4 w-4" />
+          </button>
         </div>
+
+        {/* Shortest path pill when 2 cards selected or path active */}
+        {(selectedIds.length === 2 || highlightedPath) && (
+          <div className="liquid-glass-pill flex flex-col items-center gap-1 rounded-2xl p-1.5">
+            {selectedIds.length === 2 && (
+              <button onClick={runShortestPathBetweenSelected} title="Найти кратчайший путь между 2 выделенными карточками" className="rounded-xl p-2 text-amber-300 transition hover:bg-amber-400/20">
+                <GitBranch className="h-4 w-4" />
+              </button>
+            )}
+            {highlightedPath && (
+              <button onClick={() => setHighlightedPath(null)} title="Сбросить подсветку пути" className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="liquid-glass-pill flex flex-col items-center gap-1 rounded-2xl p-1.5">
           <button onClick={() => setZoom((z) => Math.min(2.2, z * 1.15))} title="Приблизить (+)" className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/10 hover:text-white">
@@ -2528,20 +2702,30 @@ export function OsintWhiteboard({
         </div>
       )}
 
-      {/* Quick Search Popover */}
+      {/* Command Palette & Quick Search (Ctrl+K) */}
       {searchOpen && (
-        <div className="liquid-glass-pill fixed right-16 top-20 z-40 w-72 rounded-2xl p-3">
+        <div className="liquid-glass-pill fixed right-16 top-20 z-40 w-80 rounded-2xl p-3">
           <div className="flex items-center gap-2 border-b border-white/10 pb-2">
             <Search className="h-3.5 w-3.5 text-zinc-400" />
             <input
               autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Найти карточку на доске…"
+              placeholder="Поиск карточек или команд (Ctrl+K)…"
               className="w-full bg-transparent text-xs text-white outline-none placeholder:text-zinc-500"
             />
             <button onClick={() => setSearchOpen(false)} className="text-zinc-500 hover:text-white"><X className="h-3.5 w-3.5" /></button>
           </div>
+          {!searchQuery.trim() && (
+            <div className="mt-2 space-y-0.5 border-b border-white/10 pb-2">
+              <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500">Быстрые команды</div>
+              <button onClick={() => { setSearchOpen(false); setIocModalOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Database className="h-3.5 w-3.5 text-[#6c8cd5]" /> Извлечь IOC из текста</button>
+              <button onClick={() => { setSearchOpen(false); fileIntelInputRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><FileText className="h-3.5 w-3.5 text-[#6c8cd5]" /> Метаданные файла (EXIF/PDF)</button>
+              <button onClick={() => { setSearchOpen(false); applyLayoutMode('radial'); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Compass className="h-3.5 w-3.5 text-[#6c8cd5]" /> Радиальная раскладка</button>
+              <button onClick={() => { setSearchOpen(false); setHubMode((v) => !v); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><Network className="h-3.5 w-3.5 text-[#6c8cd5]" /> Подсветка хабов центральности</button>
+              <button onClick={() => { setSearchOpen(false); setSnapshotsModalOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"><History className="h-3.5 w-3.5 text-[#6c8cd5]" /> Снимки / Версии доски</button>
+            </div>
+          )}
           <div className="mt-2 max-h-52 overflow-y-auto wb-scroll space-y-1">
             {searchMatches.map((m) => (
               <button
@@ -2781,6 +2965,70 @@ export function OsintWhiteboard({
             )}
           </div>
         </aside>
+      )}
+
+      {/* Board Snapshots / Versions Modal */}
+      {snapshotsModalOpen && (
+        <div onClick={() => setSnapshotsModalOpen(false)} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div onClick={(e) => e.stopPropagation()} className="liquid-glass-pill w-full max-w-md rounded-2xl p-5 text-zinc-200">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <History className="h-4 w-4 text-[#6c8cd5]" />
+                <h3 className="text-sm font-semibold text-white">Снимки / Версии доски</h3>
+              </div>
+              <button onClick={() => setSnapshotsModalOpen(false)} className="text-zinc-400 hover:text-white"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="mt-3 flex gap-2">
+              <input
+                value={snapshotNameDraft}
+                onChange={(e) => setSnapshotNameDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') createNamedSnapshot(); }}
+                placeholder="Название контрольной точки…"
+                className="flex-1 rounded-xl border border-white/10 bg-[#141416] px-3 py-2 text-xs text-white outline-none focus:border-[#6c8cd5]"
+              />
+              <button
+                onClick={createNamedSnapshot}
+                className="rounded-xl bg-[#6c8cd5] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#5c7cc5]"
+              >
+                Сохранить
+              </button>
+            </div>
+            <div className="mt-4 max-h-64 space-y-2 overflow-y-auto wb-scroll">
+              {savedSnapshots.length === 0 ? (
+                <p className="py-6 text-center text-xs text-zinc-500">Снимков пока нет. Сохраните текущее состояние доски, чтобы вернуться к нему позже.</p>
+              ) : (
+                savedSnapshots.map((snap) => (
+                  <div key={snap.id} className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#18181b] px-3 py-2.5">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-white">{snap.name}</div>
+                      <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                        {new Date(snap.createdAt).toLocaleString('ru-RU')} · {snap.nodeCount} карточ. · {snap.edgeCount} связей
+                      </div>
+                    </div>
+                    <div className="ml-2 flex items-center gap-1">
+                      <button
+                        onClick={() => restoreNamedSnapshot(snap)}
+                        className="rounded-lg bg-white/10 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-[#6c8cd5] hover:text-white"
+                      >
+                        Откатить
+                      </button>
+                      <button
+                        onClick={() => {
+                          const next = savedSnapshots.filter((s) => s.id !== snap.id);
+                          setSavedSnapshots(next);
+                          void saveImmediately({ snapshots: next });
+                        }}
+                        className="rounded-lg p-1 text-zinc-500 hover:bg-red-500/20 hover:text-red-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -316,4 +316,177 @@ export function extractIocsFromText(rawText: string): ExtractedIoc[] {
   return out.slice(0, 60);
 }
 
+/**
+ * Undirected BFS shortest path between two nodes on the whiteboard.
+ */
+export function findShortestPath(
+  edges: Array<{ id: string; source: string; target: string }>,
+  startId: string,
+  endId: string,
+): { nodeIds: string[]; edgeIds: string[] } | null {
+  if (!startId || !endId) return null;
+  if (startId === endId) return { nodeIds: [startId], edgeIds: [] };
+
+  const adj = new Map<string, Array<{ next: string; edgeId: string }>>();
+  for (const e of edges) {
+    if (!adj.has(e.source)) adj.set(e.source, []);
+    if (!adj.has(e.target)) adj.set(e.target, []);
+    adj.get(e.source)!.push({ next: e.target, edgeId: e.id });
+    adj.get(e.target)!.push({ next: e.source, edgeId: e.id });
+  }
+
+  const visited = new Set<string>([startId]);
+  const prev = new Map<string, { parent: string; edgeId: string }>();
+  const queue: string[] = [startId];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const { next, edgeId } of adj.get(cur) ?? []) {
+      if (visited.has(next)) continue;
+      visited.add(next);
+      prev.set(next, { parent: cur, edgeId });
+      if (next === endId) {
+        const nodeIds: string[] = [endId];
+        const edgeIds: string[] = [];
+        let trace = endId;
+        while (trace !== startId) {
+          const step = prev.get(trace)!;
+          edgeIds.push(step.edgeId);
+          nodeIds.push(step.parent);
+          trace = step.parent;
+        }
+        nodeIds.reverse();
+        edgeIds.reverse();
+        return { nodeIds, edgeIds };
+      }
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes degree centrality for all nodes to highlight key investigation hubs.
+ */
+export function computeDegreeCentrality(
+  nodeIds: string[],
+  edges: Array<{ source: string; target: string }>,
+): { degrees: Record<string, number>; maxDegree: number; hubs: string[] } {
+  const degrees: Record<string, number> = {};
+  for (const id of nodeIds) degrees[id] = 0;
+  for (const e of edges) {
+    degrees[e.source] = (degrees[e.source] ?? 0) + 1;
+    degrees[e.target] = (degrees[e.target] ?? 0) + 1;
+  }
+  let maxDegree = 0;
+  for (const id of Object.keys(degrees)) {
+    if (degrees[id] > maxDegree) maxDegree = degrees[id];
+  }
+  const threshold = Math.max(2, Math.ceil(maxDegree * 0.7));
+  const hubs = Object.keys(degrees)
+    .filter((id) => degrees[id] >= threshold)
+    .sort((a, b) => degrees[b] - degrees[a]);
+  return { degrees, maxDegree, hubs };
+}
+
+/**
+ * Radial concentric rings layout centered on a focus node (or top hub).
+ */
+export function computeRadialLayout(
+  nodeIds: string[],
+  edges: Array<{ source: string; target: string }>,
+  centerId?: string,
+): Record<string, { x: number; y: number }> {
+  const out: Record<string, { x: number; y: number }> = {};
+  if (nodeIds.length === 0) return out;
+
+  const centrality = computeDegreeCentrality(nodeIds, edges);
+  const root = centerId && nodeIds.includes(centerId) ? centerId : centrality.hubs[0] ?? nodeIds[0];
+
+  const adj = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!adj.has(e.source)) adj.set(e.source, []);
+    if (!adj.has(e.target)) adj.set(e.target, []);
+    adj.get(e.source)!.push(e.target);
+    adj.get(e.target)!.push(e.source);
+  }
+
+  const depth = new Map<string, number>([[root, 0]]);
+  const queue = [root];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const d = depth.get(cur)!;
+    for (const n of adj.get(cur) ?? []) {
+      if (!depth.has(n)) {
+        depth.set(n, d + 1);
+        queue.push(n);
+      }
+    }
+  }
+
+  let maxD = 0;
+  depth.forEach((d) => { if (d > maxD) maxD = d; });
+  for (const id of nodeIds) {
+    if (!depth.has(id)) depth.set(id, maxD + 1);
+  }
+
+  const rings = new Map<number, string[]>();
+  for (const id of nodeIds) {
+    const r = depth.get(id) ?? 1;
+    if (!rings.has(r)) rings.set(r, []);
+    rings.get(r)!.push(id);
+  }
+
+  const cx = 640;
+  const cy = 420;
+  rings.forEach((ids, ringIdx) => {
+    if (ringIdx === 0) {
+      out[ids[0]] = { x: cx, y: cy };
+      return;
+    }
+    const radius = ringIdx * 340;
+    const step = (Math.PI * 2) / Math.max(1, ids.length);
+    ids.forEach((id, i) => {
+      const angle = i * step - Math.PI / 2;
+      out[id] = {
+        x: Math.round(cx + Math.cos(angle) * radius),
+        y: Math.round(cy + Math.sin(angle) * radius),
+      };
+    });
+  });
+
+  return out;
+}
+
+/**
+ * Groups nodes into neat columns by cluster membership + unclustered column.
+ */
+export function computeClusterLayout(
+  nodeIds: string[],
+  clusters: Array<{ id: string; cardIds: string[] }>,
+): Record<string, { x: number; y: number }> {
+  const out: Record<string, { x: number; y: number }> = {};
+  const placed = new Set<string>();
+  let colX = 80;
+
+  for (const cl of clusters) {
+    const members = cl.cardIds.filter((id) => nodeIds.includes(id) && !placed.has(id));
+    if (members.length === 0) continue;
+    members.forEach((id, idx) => {
+      out[id] = { x: colX, y: 100 + idx * 185 };
+      placed.add(id);
+    });
+    colX += 380;
+  }
+
+  const remaining = nodeIds.filter((id) => !placed.has(id));
+  remaining.forEach((id, idx) => {
+    const col = Math.floor(idx / 6);
+    const row = idx % 6;
+    out[id] = { x: colX + col * 340, y: 100 + row * 165 };
+  });
+
+  return out;
+}
+
 export type { BoardStroke };

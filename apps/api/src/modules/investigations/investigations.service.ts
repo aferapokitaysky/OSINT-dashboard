@@ -1,6 +1,7 @@
 import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlService } from '../../common/access-control.service';
+import { ProvidersService } from '../providers/providers.service';
 import { AttachEntityDto, CreateInvestigationDto, SessionUser } from '@osint/types';
 
 @Injectable()
@@ -8,6 +9,7 @@ export class InvestigationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly accessControl: AccessControlService,
+    private readonly providersService: ProvidersService,
   ) {}
 
   async create(dto: CreateInvestigationDto, user: SessionUser) {
@@ -264,5 +266,89 @@ export class InvestigationsService {
     events.sort((a, b) => String(b.occurredAt).localeCompare(String(a.occurredAt)));
 
     return { items: events, nextCursor: null, total: events.length };
+  }
+
+  async getCorrelations(investigationId: string, user: SessionUser) {
+    const allowed = await this.accessControl.canAccessInvestigation(user, investigationId);
+    if (!allowed) {
+      throw new ForbiddenException('Access denied to this investigation');
+    }
+
+    const currentLinks = await this.prisma.investigationEntity.findMany({
+      where: { investigationId },
+      select: { entityId: true },
+    });
+    const entityIds = currentLinks.map((l) => l.entityId);
+    if (entityIds.length === 0) return { correlations: {} };
+
+    const otherLinks = await this.prisma.investigationEntity.findMany({
+      where: {
+        entityId: { in: entityIds },
+        investigationId: { not: investigationId },
+        investigation: this.accessControl.investigationAccessWhere(user),
+      },
+      include: {
+        investigation: { select: { id: true, title: true } },
+      },
+    });
+
+    const correlations: Record<string, Array<{ id: string; title: string }>> = {};
+    for (const row of otherLinks) {
+      if (!correlations[row.entityId]) correlations[row.entityId] = [];
+      if (!correlations[row.entityId].some((c) => c.id === row.investigation.id)) {
+        correlations[row.entityId].push({
+          id: row.investigation.id,
+          title: row.investigation.title,
+        });
+      }
+    }
+    return { correlations };
+  }
+
+  async runPivotPlaybook(investigationId: string, entityId: string, user: SessionUser) {
+    const allowed = await this.accessControl.canAccessInvestigation(user, investigationId);
+    if (!allowed) {
+      throw new ForbiddenException('Access denied to this investigation');
+    }
+
+    const rootEntity = await this.prisma.entity.findUnique({
+      where: { id: entityId },
+      include: {
+        outRelations: { include: { to: true }, take: 8 },
+        inRelations: { include: { from: true }, take: 8 },
+      },
+    });
+    if (!rootEntity) throw new NotFoundException(`Entity ${entityId} not found`);
+
+    // Queue root + up to 4 directly connected neighbors (capped at 5 total)
+    const targetIds = new Set<string>([rootEntity.id]);
+    for (const rel of rootEntity.outRelations) {
+      if (targetIds.size < 5) targetIds.add(rel.toId);
+    }
+    for (const rel of rootEntity.inRelations) {
+      if (targetIds.size < 5) targetIds.add(rel.fromId);
+    }
+
+    const queued: string[] = [];
+    for (const tid of targetIds) {
+      try {
+        await this.providersService.requestEnrichment(tid, {}, user);
+        queued.push(tid);
+      } catch {
+        // Skip entities with no matching providers
+      }
+    }
+
+    await this.prisma.activityLog.create({
+      data: {
+        actorId: user.id,
+        action: 'investigation.pivot_playbook',
+        targetType: 'Investigation',
+        targetId: investigationId,
+        metadata: { rootEntityId: entityId, queuedCount: queued.length, entityIds: queued },
+      },
+    });
+
+    return { rootEntityId: entityId, queuedCount: queued.length, entityIds: queued };
   }
 }
