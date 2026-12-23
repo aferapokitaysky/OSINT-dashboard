@@ -14,6 +14,10 @@ import { UsernameOsintProvider } from './integrations/username-osint.provider';
 import { WaybackProvider } from './integrations/wayback.provider';
 import { HttpHeadersProvider } from './integrations/http-headers.provider';
 import { EmailIntelProvider } from './integrations/email-intel.provider';
+import { SslCertProvider } from './integrations/ssl-cert.provider';
+import { BgpAsnProvider } from './integrations/bgp-asn.provider';
+import { ThreatIntelProvider } from './integrations/threat-intel.provider';
+import { PhoneIntelProvider } from './integrations/phone-intel.provider';
 import { EntityKind } from '@osint/types';
 
 @Injectable()
@@ -44,6 +48,10 @@ export class ProviderRegistry implements OnModuleInit {
     this.register(new WaybackProvider());
     this.register(new HttpHeadersProvider());
     this.register(new EmailIntelProvider());
+    this.register(new SslCertProvider());
+    this.register(new BgpAsnProvider());
+    this.register(new ThreatIntelProvider());
+    this.register(new PhoneIntelProvider());
   }
 
   private register(provider: BaseProvider) {

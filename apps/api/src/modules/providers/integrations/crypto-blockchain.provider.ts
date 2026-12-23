@@ -6,22 +6,23 @@ import {
 } from '@osint/plugin-sdk';
 import { EntityKind } from '@osint/types';
 
-function detectChain(addr: string): 'BTC' | 'ETH' | 'TRON' | 'UNKNOWN' {
+function detectChain(addr: string): 'BTC' | 'ETH' | 'TRON' | 'SOL' | 'UNKNOWN' {
   const v = addr.trim();
   if (/^0x[a-fA-F0-9]{40}$/.test(v)) return 'ETH';
   if (/^(bc1[a-zA-HJ-NP-Z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(v)) return 'BTC';
   if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v)) return 'TRON';
+  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v)) return 'SOL';
   return 'UNKNOWN';
 }
 
 export class CryptoBlockchainProvider extends BaseProvider {
   readonly meta: ProviderMetadata = {
     name: 'crypto-blockchain',
-    displayName: 'Crypto Blockchain Explorer (BTC / ETH / TRON)',
-    description: 'Inspect balances, transaction counts, tokens, and recent counterparties for Bitcoin, Ethereum, and TRON addresses',
+    displayName: 'Crypto Blockchain Explorer (BTC / ETH / TRON / SOL)',
+    description: 'Inspect balances, transaction counts, tokens, and counterparty transaction graph for Bitcoin, Ethereum, TRON, and Solana',
     supports: [EntityKind.CRYPTO_WALLET],
     requiresApiKey: false,
-    freeTier: 'Public explorer APIs (no API key)',
+    freeTier: 'Public explorer & RPC APIs (no API key)',
     homepage: 'https://blockstream.info',
   };
 
@@ -43,11 +44,14 @@ export class CryptoBlockchainProvider extends BaseProvider {
       const balanceBtc = Number((funded - spent).toFixed(8));
       const txCount = (info.chain_stats?.tx_count ?? 0) + (info.mempool_stats?.tx_count ?? 0);
 
-      const counterparties = new Set<string>();
-      for (const tx of txs.slice(0, 6)) {
+      const counterparties = new Map<string, string>();
+      for (const tx of txs.slice(0, 8)) {
+        const isSender = (tx.vin ?? []).some((v: any) => v.prevout?.scriptpubkey_address === address);
         for (const vout of tx.vout ?? []) {
           const a = vout.scriptpubkey_address;
-          if (a && a !== address && counterparties.size < 5) counterparties.add(a);
+          if (a && a !== address && counterparties.size < 6) {
+            counterparties.set(a, isSender ? 'sent_btc_to' : 'received_btc_from');
+          }
         }
       }
 
@@ -59,13 +63,14 @@ export class CryptoBlockchainProvider extends BaseProvider {
           total_received_btc: Number(funded.toFixed(8)),
           total_spent_btc: Number(spent.toFixed(8)),
           tx_count: txCount,
+          counterparties_sampled: counterparties.size,
           recent_txids: txs.slice(0, 5).map((t) => t.txid),
           explorer_url: `https://blockstream.info/address/${address}`,
         },
-        relatedEntities: Array.from(counterparties).map((cp) => ({
+        relatedEntities: Array.from(counterparties.entries()).map(([cp, relation]) => ({
           kind: EntityKind.CRYPTO_WALLET,
           value: cp,
-          relation: 'transacted_with',
+          relation,
           confidence: 0.9,
         })),
         riskSignals: txCount > 0 ? [{
@@ -78,12 +83,17 @@ export class CryptoBlockchainProvider extends BaseProvider {
     }
 
     if (chain === 'ETH') {
-      const res = await fetch(
-        `https://api.ethplorer.io/getAddressInfo/${encodeURIComponent(address)}?apiKey=freekey`,
-        { signal: AbortSignal.timeout(10_000) },
-      );
-      if (!res.ok) throw new Error(`Ethplorer returned HTTP ${res.status}`);
-      const info = (await res.json()) as any;
+      const [infoRes, txRes] = await Promise.all([
+        fetch(`https://api.ethplorer.io/getAddressInfo/${encodeURIComponent(address)}?apiKey=freekey`, {
+          signal: AbortSignal.timeout(10_000),
+        }),
+        fetch(`https://api.ethplorer.io/getAddressTransactions/${encodeURIComponent(address)}?apiKey=freekey&limit=8`, {
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null),
+      ]);
+      if (!infoRes.ok) throw new Error(`Ethplorer returned HTTP ${infoRes.status}`);
+      const info = (await infoRes.json()) as any;
+      const txs = txRes?.ok ? ((await txRes.json()) as any[]) : [];
       const ethBalance = Number((info.ETH?.balance ?? 0).toFixed(6));
       const usdPrice = info.ETH?.price?.rate ?? 0;
       const tokens = (info.tokens ?? []).slice(0, 10).map((t: any) => {
@@ -91,6 +101,20 @@ export class CryptoBlockchainProvider extends BaseProvider {
         const bal = t.rawBalance ? Number(t.rawBalance) / Math.pow(10, decimals) : t.balance ?? 0;
         return `${t.tokenInfo?.symbol || 'TOKEN'}: ${Number(bal).toFixed(4)}`;
       });
+
+      const counterparties = new Map<string, string>();
+      const addrLow = address.toLowerCase();
+      if (Array.isArray(txs)) {
+        for (const tx of txs) {
+          const from = String(tx.from || '').toLowerCase();
+          const to = String(tx.to || '').toLowerCase();
+          if (from === addrLow && to && to !== addrLow && counterparties.size < 6) {
+            counterparties.set(tx.to, 'sent_eth_to');
+          } else if (to === addrLow && from && from !== addrLow && counterparties.size < 6) {
+            counterparties.set(tx.from, 'received_eth_from');
+          }
+        }
+      }
 
       return {
         data: {
@@ -101,8 +125,15 @@ export class CryptoBlockchainProvider extends BaseProvider {
           tx_count: info.countTxs ?? 0,
           is_contract: Boolean(info.contractInfo),
           tokens,
+          counterparties_sampled: counterparties.size,
           explorer_url: `https://etherscan.io/address/${address}`,
         },
+        relatedEntities: Array.from(counterparties.entries()).map(([cp, relation]) => ({
+          kind: EntityKind.CRYPTO_WALLET,
+          value: cp,
+          relation,
+          confidence: 0.9,
+        })),
         riskSignals: (info.countTxs ?? 0) > 0 ? [{
           type: 'crypto_activity',
           severity: ethBalance >= 5 ? ('MEDIUM' as const) : ('INFO' as const),
@@ -113,12 +144,17 @@ export class CryptoBlockchainProvider extends BaseProvider {
     }
 
     if (chain === 'TRON') {
-      const res = await fetch(
-        `https://apilist.tronscanapi.com/api/accountv2?address=${encodeURIComponent(address)}`,
-        { signal: AbortSignal.timeout(10_000) },
-      );
-      if (!res.ok) throw new Error(`TronScan returned HTTP ${res.status}`);
-      const info = (await res.json()) as any;
+      const [infoRes, txRes] = await Promise.all([
+        fetch(`https://apilist.tronscanapi.com/api/accountv2?address=${encodeURIComponent(address)}`, {
+          signal: AbortSignal.timeout(10_000),
+        }),
+        fetch(`https://apilist.tronscanapi.com/api/transaction?sort=-timestamp&limit=8&address=${encodeURIComponent(address)}`, {
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null),
+      ]);
+      if (!infoRes.ok) throw new Error(`TronScan returned HTTP ${infoRes.status}`);
+      const info = (await infoRes.json()) as any;
+      const txPayload = txRes?.ok ? ((await txRes.json()) as any) : null;
       const trxBalance = Number(((info.balance ?? 0) / 1e6).toFixed(4));
       const txCount = info.totalTransactionCount ?? 0;
       const tokens = (info.withPriceTokens ?? []).slice(0, 8).map((t: any) => {
@@ -127,6 +163,17 @@ export class CryptoBlockchainProvider extends BaseProvider {
         return `${t.tokenAbbr || t.tokenName}: ${bal.toFixed(2)}`;
       });
 
+      const counterparties = new Map<string, string>();
+      for (const tx of (txPayload?.data ?? []).slice(0, 8)) {
+        const from = tx.ownerAddress;
+        const to = tx.toAddress;
+        if (from === address && to && to !== address && counterparties.size < 6) {
+          counterparties.set(to, 'sent_trx_to');
+        } else if (to === address && from && from !== address && counterparties.size < 6) {
+          counterparties.set(from, 'received_trx_from');
+        }
+      }
+
       return {
         data: {
           network: 'TRON (TRX)',
@@ -134,8 +181,15 @@ export class CryptoBlockchainProvider extends BaseProvider {
           balance_trx: trxBalance,
           tx_count: txCount,
           tokens,
+          counterparties_sampled: counterparties.size,
           explorer_url: `https://tronscan.org/#/address/${address}`,
         },
+        relatedEntities: Array.from(counterparties.entries()).map(([cp, relation]) => ({
+          kind: EntityKind.CRYPTO_WALLET,
+          value: cp,
+          relation,
+          confidence: 0.9,
+        })),
         riskSignals: txCount > 0 ? [{
           type: 'crypto_activity',
           severity: 'INFO' as const,
@@ -145,11 +199,51 @@ export class CryptoBlockchainProvider extends BaseProvider {
       };
     }
 
+    if (chain === 'SOL') {
+      const rpcUrl = 'https://api.mainnet-beta.solana.com';
+      const [balRes, sigRes] = await Promise.all([
+        fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getBalance', params: [address] }),
+          signal: AbortSignal.timeout(10_000),
+        }),
+        fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'getSignaturesForAddress', params: [address, { limit: 8 }] }),
+          signal: AbortSignal.timeout(10_000),
+        }),
+      ]);
+      if (!balRes.ok) throw new Error(`Solana RPC returned HTTP ${balRes.status}`);
+      const balJson = (await balRes.json()) as any;
+      const sigJson = sigRes.ok ? ((await sigRes.json()) as any) : null;
+      const solBalance = Number(((balJson.result?.value ?? 0) / 1e9).toFixed(6));
+      const sigs = Array.isArray(sigJson?.result) ? sigJson.result : [];
+
+      return {
+        data: {
+          network: 'Solana (SOL)',
+          address,
+          balance_sol: solBalance,
+          recent_signatures_count: sigs.length,
+          recent_signatures: sigs.slice(0, 5).map((s: any) => s.signature),
+          explorer_url: `https://solscan.io/account/${address}`,
+        },
+        riskSignals: sigs.length > 0 ? [{
+          type: 'crypto_activity',
+          severity: solBalance >= 50 ? ('MEDIUM' as const) : ('INFO' as const),
+          score: solBalance >= 50 ? 5 : 1,
+          description: `Solana wallet active: ${solBalance} SOL (${sigs.length} recent signatures)`,
+        }] : [],
+      };
+    }
+
     return {
       data: {
         network: 'Unknown',
         address,
-        note: 'Supported formats: Bitcoin (1/3/bc1), Ethereum (0x...), TRON (T...)',
+        note: 'Supported formats: Bitcoin (1/3/bc1), Ethereum (0x...), TRON (T...), Solana (base58)',
       },
     };
   }
