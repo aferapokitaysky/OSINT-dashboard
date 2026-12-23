@@ -22,8 +22,8 @@
 | `wayback` | Wayback Machine | `DOMAIN`, `URL` | `web.archive.org` CDX API | Первая/последняя дата архивации, число снимков, примеры URL |
 | `well-known-recon` | robots.txt / security.txt / OIDC | `DOMAIN`, `URL` | Пассивный HTTP GET (SSRF-guard) | Запрещённые пути `robots.txt`, URL из `sitemap.xml`, контакты `security.txt` (`EMAIL`), OIDC issuer |
 | `threat-intel` | Public Threat Intel | `DOMAIN`, `IP`, `URL`, `HASH` | `urlscan.io` + `abuse.ch` URLhaus | Малварь/фишинг совпадения, **скриншот urlscan**, сервер, ASN |
-| `email-intel` | Email Infrastructure Intel | `EMAIL` | DNS MX/TXT + Gravatar MD5 | Валидность MX, SPF, DMARC, одноразовый домен, наличие профиля Gravatar |
-| `username-osint` | Username Social Discovery | `USERNAME` | GitHub, GitLab, Reddit, Dev.to | Проверка наличия профилей на публичных платформах и прямые ссылки |
+| `email-intel` | Email Infrastructure & Pivot | `EMAIL` | DNS MX/TXT + Gravatar + GitHub | MX, SPF, DMARC, disposable, Gravatar (имя, локация, соцсети), **Email → Username pivot** |
+| `username-osint` | Username SOCMINT Scanner (25+ платформ) | `USERNAME` | 25 публичных API и верифицированных профилей | GitHub, GitLab, Telegram, Reddit, Bluesky, Keybase, HackerNews, DockerHub, npm, PyPI, Codeberg, Bitbucket, Codeforces, Chess.com, Lichess, Steam, Habr, Mastodon, TryHackMe, HackerOne, Medium, Linktree, Gravatar, VK, Dev.to |
 | `github-email-leak` | GitHub Commit Email Finder | `USERNAME` | `api.github.com` (профиль + public PushEvents) | Репозитории, имена авторов и **публичные email из коммитов** (связанные `EMAIL`) |
 | `crypto-blockchain` | Crypto Explorer (BTC/ETH/TRON/SOL) | `CRYPTO_WALLET` | Blockstream, Ethplorer, TronScan, Solana RPC | Баланс, число транзакций, токены, **граф контрагентов** (связанные `CRYPTO_WALLET`) |
 | `phone-intel` | Phone Number OSINT | `PHONE` | Офлайн ITU E.164 парсер | Нормализация E.164, страна/регион, прямые ссылки Telegram / WhatsApp / Viber |

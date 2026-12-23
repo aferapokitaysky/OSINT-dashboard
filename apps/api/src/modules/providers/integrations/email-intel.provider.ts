@@ -34,13 +34,17 @@ export class EmailIntelProvider extends BaseProvider {
     const domain = parts[1];
     const md5 = createHash('md5').update(email).digest('hex');
 
-    const [mxRes, txtRes, dmarcRes, gravatarRes] = await Promise.allSettled([
+    const [mxRes, txtRes, dmarcRes, gravatarRes, ghRes] = await Promise.allSettled([
       dns.resolveMx(domain),
       dns.resolveTxt(domain),
       dns.resolveTxt(`_dmarc.${domain}`),
       fetch(`https://www.gravatar.com/${md5}.json`, {
         signal: AbortSignal.timeout(6_000),
-        headers: { 'User-Agent': 'OSINT-Whiteboard/1.0' },
+        headers: { 'User-Agent': '0xDash-OSINT/1.0' },
+      }).then(async (r) => (r.ok ? r.json() : null)),
+      fetch(`https://api.github.com/search/users?q=${encodeURIComponent(`${email} in:email`)}&per_page=3`, {
+        signal: AbortSignal.timeout(6_000),
+        headers: { 'User-Agent': '0xDash-OSINT/1.0', Accept: 'application/vnd.github+json' },
       }).then(async (r) => (r.ok ? r.json() : null)),
     ]);
 
@@ -50,7 +54,21 @@ export class EmailIntelProvider extends BaseProvider {
     const dmarcFlat = dmarcRes.status === 'fulfilled' ? dmarcRes.value.map((r) => r.join('')) : [];
     const dmarc = dmarcFlat.find((t) => t.toLowerCase().startsWith('v=dmarc1'));
     const gravatarData = gravatarRes.status === 'fulfilled' ? (gravatarRes.value as any)?.entry?.[0] : null;
+    const ghUsers: Array<{ login: string; html_url: string }> =
+      ghRes.status === 'fulfilled' && Array.isArray((ghRes.value as any)?.items)
+        ? (ghRes.value as any).items
+        : [];
     const isDisposable = DISPOSABLE_DOMAINS.has(domain);
+
+    const gravatarAccounts: string[] = Array.isArray(gravatarData?.accounts)
+      ? gravatarData.accounts.map((a: any) => a.url).filter(Boolean)
+      : [];
+    const discoveredUsernames = Array.from(
+      new Set([
+        ...ghUsers.map((u) => u.login).filter(Boolean),
+        ...(gravatarData?.preferredUsername ? [String(gravatarData.preferredUsername)] : []),
+      ]),
+    );
 
     const riskSignals = [];
     if (isDisposable) {
@@ -80,7 +98,11 @@ export class EmailIntelProvider extends BaseProvider {
         dmarc: dmarc || 'missing',
         gravatar_found: Boolean(gravatarData),
         gravatar_name: gravatarData?.displayName,
+        gravatar_location: gravatarData?.currentLocation,
         gravatar_url: gravatarData?.profileUrl,
+        gravatar_accounts: gravatarAccounts.slice(0, 6),
+        github_matched_usernames: ghUsers.map((u) => u.login),
+        discovered_usernames: discoveredUsernames,
       },
       relatedEntities: [
         {
@@ -89,6 +111,18 @@ export class EmailIntelProvider extends BaseProvider {
           relation: 'email_domain',
           confidence: 1.0,
         },
+        ...discoveredUsernames.slice(0, 3).map((u) => ({
+          kind: EntityKind.USERNAME,
+          value: u,
+          relation: 'email_to_username',
+          confidence: 0.9,
+        })),
+        ...gravatarAccounts.slice(0, 4).map((url) => ({
+          kind: EntityKind.URL,
+          value: url,
+          relation: 'gravatar_social',
+          confidence: 0.85,
+        })),
       ],
       riskSignals,
     };
