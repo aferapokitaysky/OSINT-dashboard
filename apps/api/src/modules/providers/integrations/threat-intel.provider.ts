@@ -20,14 +20,16 @@ export class ThreatIntelProvider extends BaseProvider {
   protected async query(ctx: ProviderRunContext): Promise<ProviderRunResult<any>> {
     const raw = ctx.value.trim();
     const isHash = /^[a-fA-F0-9]{32,64}$/.test(raw);
+    const isUrl = /^https?:\/\//i.test(raw);
     const hostOnly = raw.replace(/^https?:\/\//i, '').split('/')[0].split(':')[0];
+    const isIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostOnly) || hostOnly.includes(':');
 
     const results: Record<string, any> = { target: raw };
     const riskSignals: NonNullable<ProviderRunResult<any>['riskSignals']> = [];
 
     // 1. urlscan.io public search (no key required)
     if (!isHash) {
-      const q = ctx.kind === EntityKind.IP ? `page.ip:${hostOnly}` : `domain:${hostOnly}`;
+      const q = isIp ? `page.ip:${hostOnly}` : `domain:${hostOnly}`;
       try {
         const usRes = await fetch(
           `https://urlscan.io/api/v1/search/?q=${encodeURIComponent(q)}&size=5`,
@@ -60,17 +62,17 @@ export class ThreatIntelProvider extends BaseProvider {
       try {
         const endpoint = isHash
           ? 'https://urlhaus-api.abuse.ch/v1/payload/'
-          : ctx.kind === EntityKind.URL
+          : isUrl
             ? 'https://urlhaus-api.abuse.ch/v1/url/'
             : 'https://urlhaus-api.abuse.ch/v1/host/';
         const bodyKey = isHash
           ? raw.length === 32 ? 'md5_hash' : 'sha256_hash'
-          : ctx.kind === EntityKind.URL
+          : isUrl
             ? 'url'
             : 'host';
 
         const form = new URLSearchParams();
-        form.set(bodyKey, isHash || ctx.kind === EntityKind.URL ? raw : hostOnly);
+        form.set(bodyKey, isHash || isUrl ? raw : hostOnly);
 
         const uhRes = await fetch(endpoint, {
           method: 'POST',

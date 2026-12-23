@@ -70,28 +70,14 @@ export class EvidenceService {
         kind: 'HASH',
         value: report.sha256,
         normalized: report.sha256,
-        attributes: {
-          filename: report.filename,
-          format: report.format,
-          md5: report.md5,
-          sizeBytes: report.sizeBytes,
-          ...report.metadata,
-        },
+        createdById: user.id,
       },
-      update: {
-        attributes: {
-          filename: report.filename,
-          format: report.format,
-          md5: report.md5,
-          sizeBytes: report.sizeBytes,
-          ...report.metadata,
-        },
-      },
+      update: {},
     });
 
     await this.prisma.investigationEntity.upsert({
       where: { investigationId_entityId: { investigationId, entityId: entity.id } },
-      create: { investigationId, entityId: entity.id },
+      create: { investigationId, entityId: entity.id, addedById: user.id },
       update: {},
     });
 

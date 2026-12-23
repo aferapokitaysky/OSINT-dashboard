@@ -64,7 +64,7 @@ export class BgpAsnProvider extends BaseProvider {
     const relatedEntities: ProviderRunResult<any>['relatedEntities'] = [];
     if (holder) {
       relatedEntities.push({
-        kind: EntityKind.ORGANIZATION,
+        kind: EntityKind.COMPANY,
         value: holder,
         relation: 'asn_holder',
         confidence: 0.9,
