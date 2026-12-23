@@ -239,12 +239,14 @@ export function OsintWhiteboard({
   const [view3DOpen, setView3DOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [livePeers, setLivePeers] = useState(1);
+  const bcRef = useRef<{ ch: BroadcastChannel; peerId: string } | null>(null);
 
   // Realtime cross-tab / collaborator sync via BroadcastChannel
   useEffect(() => {
     if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return;
     const ch = new BroadcastChannel(`osint-board-${investigation.id}`);
     const peerId = crypto.randomUUID();
+    bcRef.current = { ch, peerId };
     const peers = new Set<string>([peerId]);
     ch.postMessage({ type: 'join', peerId });
     ch.onmessage = (ev) => {
@@ -265,6 +267,7 @@ export function OsintWhiteboard({
       }
     };
     return () => {
+      bcRef.current = null;
       ch.postMessage({ type: 'leave', peerId });
       ch.close();
     };
@@ -355,7 +358,7 @@ export function OsintWhiteboard({
   }, [currentSnapshot]);
 
   const scheduleSave = useCallback(
-    (next: Partial<BoardSnapshot> & { zoom?: number; pan?: { x: number; y: number } }) => {
+    (next: Partial<BoardSnapshot> & { snapshots?: BoardSavedSnapshot[]; zoom?: number; pan?: { x: number; y: number } }) => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       setSaveStatus('saving');
       saveTimerRef.current = setTimeout(async () => {
@@ -370,16 +373,18 @@ export function OsintWhiteboard({
             cardConfidence: next.cardConfidence ?? cardConfidence,
             clusters: next.clusters ?? clusters,
             strokes: next.strokes ?? strokes,
+            snapshots: next.snapshots ?? savedSnapshots,
             zoom: next.zoom ?? zoom,
             pan: next.pan ?? pan,
           });
+          bcRef.current?.ch.postMessage({ type: 'updated', peerId: bcRef.current.peerId });
           setSaveStatus('saved');
         } catch {
           setSaveStatus('idle');
         }
       }, 650);
     },
-    [investigation.id, positions, notes, maps, manualEdges, hiddenIds, cardColors, cardConfidence, clusters, strokes, zoom, pan],
+    [investigation.id, positions, notes, maps, manualEdges, hiddenIds, cardColors, cardConfidence, clusters, strokes, savedSnapshots, zoom, pan],
   );
 
   const saveImmediately = useCallback(
@@ -401,6 +406,7 @@ export function OsintWhiteboard({
           zoom: next.zoom ?? zoom,
           pan: next.pan ?? pan,
         });
+        bcRef.current?.ch.postMessage({ type: 'updated', peerId: bcRef.current.peerId });
         setSaveStatus('saved');
       } catch {
         setSaveStatus('idle');
@@ -950,6 +956,12 @@ export function OsintWhiteboard({
         setConnectingFrom(null);
         setAddModalOpen(false);
         setSearchOpen(false);
+        setIocModalOpen(false);
+        setSnapshotsModalOpen(false);
+        setExportModalOpen(false);
+        setView3DOpen(false);
+        setLayoutMenuOpen(false);
+        setHighlightedPath(null);
         setSelectedIds([]);
         setSelectedEdgeId(null);
         setTool('select');
@@ -1110,11 +1122,15 @@ export function OsintWhiteboard({
       const { sourceId, hoverTargetId, worldX, worldY } = dragConnect;
       setDragConnect(null);
       if (hoverTargetId) {
-        pushHistory();
         const nextEdges = addUniqueEdge(manualEdges, sourceId, hoverTargetId, 'linked');
-        setManualEdges(nextEdges);
-        scheduleSave({ manualEdges: nextEdges });
-        showToast('Карточки связаны');
+        if (nextEdges.length === manualEdges.length) {
+          showToast('Связь уже существует');
+        } else {
+          pushHistory();
+          setManualEdges(nextEdges);
+          void saveImmediately({ manualEdges: nextEdges });
+          showToast('Карточки связаны');
+        }
       } else {
         // Released on empty canvas -> open drop-spawn menu to create a new connected card right here!
         setDropSpawnMenu({
@@ -1134,11 +1150,14 @@ export function OsintWhiteboard({
       if (wasMoved) scheduleSave({ pan });
     }
     if (activeStroke) {
-      pushHistory();
-      const nextStrokes = [...strokes, activeStroke];
-      setStrokes(nextStrokes);
+      const finished = activeStroke;
       setActiveStroke(null);
-      scheduleSave({ strokes: nextStrokes });
+      if (finished.points.length >= 2) {
+        pushHistory();
+        const nextStrokes = [...strokes, finished];
+        setStrokes(nextStrokes);
+        void saveImmediately({ strokes: nextStrokes });
+      }
     }
     if (marqueeRef.current) {
       marqueeRef.current = null;
@@ -1182,13 +1201,17 @@ export function OsintWhiteboard({
     setSelectedEdgeId(null);
 
     if (connectingFrom && connectingFrom !== id) {
-      pushHistory();
       const nextEdges = addUniqueEdge(manualEdges, connectingFrom, id, 'linked');
-      setManualEdges(nextEdges);
       setConnectingFrom(null);
       setTool('select');
-      scheduleSave({ manualEdges: nextEdges });
-      showToast('Карточки связаны');
+      if (nextEdges.length === manualEdges.length) {
+        showToast('Связь уже существует');
+      } else {
+        pushHistory();
+        setManualEdges(nextEdges);
+        void saveImmediately({ manualEdges: nextEdges });
+        showToast('Карточки связаны');
+      }
       return;
     }
 
@@ -1318,17 +1341,11 @@ export function OsintWhiteboard({
 
   const centrality = useMemo(() => {
     const visibleIds = Object.keys(geometries);
-    const allEdges = [...graph.edges, ...manualEdges];
     return computeDegreeCentrality(visibleIds, allEdges);
-  }, [geometries, graph.edges, manualEdges]);
+  }, [geometries, allEdges]);
 
   function runShortestPathBetweenSelected() {
     if (selectedIds.length !== 2) return;
-    const allEdges = [...graph.edges, ...manualEdges].map((e, idx) => ({
-      id: e.id || `edge-${idx}-${e.source}-${e.target}`,
-      source: e.source,
-      target: e.target,
-    }));
     const path = findShortestPath(allEdges, selectedIds[0], selectedIds[1]);
     if (!path) {
       setHighlightedPath(null);
@@ -1562,6 +1579,7 @@ export function OsintWhiteboard({
         onPointerDown={onCanvasPointerDown}
         onPointerMove={onCanvasPointerMove}
         onPointerUp={onCanvasPointerUp}
+        onPointerCancel={onCanvasPointerUp}
         onContextMenu={onCanvasContextMenu}
         onDoubleClick={onCanvasDoubleClick}
         onDragOver={(e) => {
@@ -1611,6 +1629,9 @@ export function OsintWhiteboard({
               <marker id="wb-arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#5b8def" />
               </marker>
+              <marker id="wb-arrow-path" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#fbbf24" />
+              </marker>
             </defs>
 
             {/* Freehand strokes */}
@@ -1628,7 +1649,8 @@ export function OsintWhiteboard({
               if (!a || !b) return null;
               const { x1, y1, x2, y2, axis } = bestAnchors(a, b);
               const d = bezierPath(x1, y1, x2, y2, axis);
-              const isHighlighted = selectedSet.has(edge.source) || selectedSet.has(edge.target) || selectedEdgeId === edge.id;
+              const isPathEdge = Boolean(highlightedPath?.edgeIds.includes(edge.id));
+              const isHighlighted = isPathEdge || selectedSet.has(edge.source) || selectedSet.has(edge.target) || selectedEdgeId === edge.id;
               const midX = (x1 + x2) / 2;
               const midY = (y1 + y2) / 2;
               return (
@@ -1664,10 +1686,10 @@ export function OsintWhiteboard({
                   <path
                     d={d}
                     fill="none"
-                    stroke={isHighlighted ? '#5b8def' : 'rgba(220, 224, 235, 0.34)'}
-                    strokeWidth={isHighlighted ? 2.1 : 1.45}
+                    stroke={isPathEdge ? '#fbbf24' : isHighlighted ? '#5b8def' : 'rgba(220, 224, 235, 0.34)'}
+                    strokeWidth={isPathEdge ? 2.6 : isHighlighted ? 2.1 : 1.45}
                     strokeDasharray={edge.manual ? '5 4' : undefined}
-                    markerEnd={isHighlighted ? 'url(#wb-arrow-active)' : 'url(#wb-arrow)'}
+                    markerEnd={isPathEdge ? 'url(#wb-arrow-path)' : isHighlighted ? 'url(#wb-arrow-active)' : 'url(#wb-arrow)'}
                   />
                   {edge.label && (
                     <g transform={`translate(${midX}, ${midY})`}>
@@ -2541,7 +2563,7 @@ export function OsintWhiteboard({
               <>
                 <span className="h-3.5 w-px bg-white/15" />
                 <button
-                  onClick={() => { pushHistory(); setStrokes([]); scheduleSave({ strokes: [] }); showToast('Рисунки очищены'); }}
+                  onClick={() => { pushHistory(); setStrokes([]); void saveImmediately({ strokes: [] }); showToast('Рисунки очищены'); }}
                   title="Очистить рисунки"
                   className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/10 hover:text-white"
                 >
