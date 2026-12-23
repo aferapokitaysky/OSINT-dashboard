@@ -18,6 +18,8 @@ import { SslCertProvider } from './integrations/ssl-cert.provider';
 import { BgpAsnProvider } from './integrations/bgp-asn.provider';
 import { ThreatIntelProvider } from './integrations/threat-intel.provider';
 import { PhoneIntelProvider } from './integrations/phone-intel.provider';
+import { PortScanProvider } from './integrations/port-scan.provider';
+import { VpnProxyTorProvider } from './integrations/vpn-proxy-tor.provider';
 import { EntityKind } from '@osint/types';
 
 @Injectable()
@@ -52,6 +54,8 @@ export class ProviderRegistry implements OnModuleInit {
     this.register(new BgpAsnProvider());
     this.register(new ThreatIntelProvider());
     this.register(new PhoneIntelProvider());
+    this.register(new PortScanProvider());
+    this.register(new VpnProxyTorProvider());
   }
 
   private register(provider: BaseProvider) {

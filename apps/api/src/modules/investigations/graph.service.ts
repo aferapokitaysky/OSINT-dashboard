@@ -33,8 +33,26 @@ export class GraphService {
             include: {
               findings: { orderBy: { createdAt: 'desc' }, take: 20 },
               results: { orderBy: { fetchedAt: 'desc' }, take: 15 },
-              outRelations: { include: { to: true } },
-              inRelations: { include: { from: true } },
+              outRelations: {
+                include: {
+                  to: {
+                    include: {
+                      findings: { orderBy: { createdAt: 'desc' }, take: 10 },
+                      results: { orderBy: { fetchedAt: 'desc' }, take: 15 },
+                    },
+                  },
+                },
+              },
+              inRelations: {
+                include: {
+                  from: {
+                    include: {
+                      findings: { orderBy: { createdAt: 'desc' }, take: 10 },
+                      results: { orderBy: { fetchedAt: 'desc' }, take: 15 },
+                    },
+                  },
+                },
+              },
             },
           },
         },
@@ -57,43 +75,51 @@ export class GraphService {
 
     for (const link of links) {
       const e = link.entity;
-      const riskScore = e.findings.reduce((sum, f) => sum + (f.score ?? 0), 0);
-      // Keep only the latest result per provider so re-enrichments don't spawn duplicate cards
-      const latestByProvider = new Map<string, (typeof e.results)[number]>();
-      for (const r of e.results) {
-        if (!latestByProvider.has(r.provider)) {
-          latestByProvider.set(r.provider, r);
+      const formatEntityNode = (
+        ent: {
+          id: string;
+          value: string;
+          kind: string;
+          results: Array<{ id: string; provider: string; status: string; data: unknown; error: string | null; durationMs: number; fetchedAt: Date }>;
+          findings: Array<{ id: string; source: string; severity: string; title: string; description: string; score: number }>;
+        },
+        notes?: string,
+      ) => {
+        const latestByProvider = new Map<string, (typeof ent.results)[number]>();
+        for (const r of ent.results) {
+          if (!latestByProvider.has(r.provider)) latestByProvider.set(r.provider, r);
         }
-      }
-      const dedupedResults = Array.from(latestByProvider.values());
-      nodeMap.set(e.id, {
-        id: e.id,
-        label: e.value,
-        kind: e.kind,
-        riskScore,
-        notes: link.notes ?? undefined,
-        results: dedupedResults.map((r) => ({
-          id: r.id,
-          provider: r.provider,
-          status: r.status,
-          data: r.data,
-          error: r.error ?? undefined,
-          durationMs: r.durationMs,
-          fetchedAt: r.fetchedAt.toISOString(),
-        })),
-        findings: e.findings.map((f) => ({
-          id: f.id,
-          source: f.source,
-          severity: f.severity,
-          title: f.title,
-          description: f.description,
-          score: f.score,
-        })),
-      });
+        return {
+          id: ent.id,
+          label: ent.value,
+          kind: ent.kind,
+          riskScore: ent.findings.reduce((sum, f) => sum + (f.score ?? 0), 0),
+          notes,
+          results: Array.from(latestByProvider.values()).map((r) => ({
+            id: r.id,
+            provider: r.provider,
+            status: r.status,
+            data: r.data,
+            error: r.error ?? undefined,
+            durationMs: r.durationMs,
+            fetchedAt: r.fetchedAt.toISOString(),
+          })),
+          findings: ent.findings.map((f) => ({
+            id: f.id,
+            source: f.source,
+            severity: f.severity,
+            title: f.title,
+            description: f.description,
+            score: f.score,
+          })),
+        };
+      };
+
+      nodeMap.set(e.id, formatEntityNode(e, link.notes ?? undefined));
 
       for (const rel of e.outRelations) {
         if (rel.to && !nodeMap.has(rel.to.id)) {
-          nodeMap.set(rel.to.id, { id: rel.to.id, label: rel.to.value, kind: rel.to.kind, riskScore: 0 });
+          nodeMap.set(rel.to.id, formatEntityNode(rel.to));
         }
         edgeMap.set(rel.id, {
           id: rel.id,
@@ -107,7 +133,7 @@ export class GraphService {
 
       for (const rel of e.inRelations) {
         if (rel.from && !nodeMap.has(rel.from.id)) {
-          nodeMap.set(rel.from.id, { id: rel.from.id, label: rel.from.value, kind: rel.from.kind, riskScore: 0 });
+          nodeMap.set(rel.from.id, formatEntityNode(rel.from));
         }
         edgeMap.set(rel.id, {
           id: rel.id,

@@ -60,6 +60,7 @@ import {
   FileDown,
 } from 'lucide-react';
 import { Whiteboard3DModal } from './whiteboard-3d';
+import { GeoMapCard } from './geo-map-card';
 import { buildMarkdownReport, buildPrintableHtmlReport, buildStix21Bundle } from './whiteboard-export';
 import {
   api,
@@ -2024,11 +2025,11 @@ export function OsintWhiteboard({
             );
           })}
 
-          {/* 3. Dark Geo Map Cards */}
+          {/* 3. Dark Geo Map Cards (2D / 3D toggle) */}
           {allMaps.map((m) => {
             const pos = resolvedPositions[m.id] ?? { x: 760, y: 180 };
             const selected = selectedSet.has(m.id);
-            const bbox = `${m.lon - 0.08},${m.lat - 0.05},${m.lon + 0.08},${m.lat + 0.05}`;
+            const isManualMap = maps.some((mm) => mm.id === m.id);
             return (
               <div
                 key={m.id}
@@ -2040,33 +2041,23 @@ export function OsintWhiteboard({
                 }`}
               >
                 {selected && renderHandles(m.id)}
-                <div className="overflow-hidden rounded-xl">
-                  <div className="flex items-center justify-between border-b border-white/[0.07] px-3 py-2 cursor-move">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <MapPin className="h-3.5 w-3.5 text-[#5b8def] shrink-0" />
-                      <span className="truncate text-[11px] font-medium text-zinc-200">{m.label}</span>
-                    </div>
-                    <button onPointerDown={(e) => e.stopPropagation()} onClick={() => removeCards([m.id])} className="rounded p-0.5 text-zinc-500 hover:bg-white/10 hover:text-white">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                  <div className="relative h-[140px] w-full bg-[#111318] overflow-hidden">
-                    <iframe
-                      title={m.label}
-                      src={`https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik`}
-                      className="h-full w-full border-0 pointer-events-none"
-                      style={{ filter: 'invert(92%) hue-rotate(180deg) brightness(0.84) contrast(1.12) saturate(0.7)' }}
-                    />
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                      <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#5b8def]/25 ring-2 ring-[#5b8def]">
-                        <div className="h-2.5 w-2.5 rounded-full bg-[#5b8def]" />
-                      </div>
-                    </div>
-                    <div className="absolute bottom-2 left-2 rounded-md bg-black/75 px-2 py-0.5 font-mono text-[10px] text-zinc-300 backdrop-blur">
-                      {m.lat.toFixed(4)}, {m.lon.toFixed(4)}
-                    </div>
-                  </div>
-                </div>
+                <GeoMapCard
+                  map={m}
+                  onCopyCoords={(text) => {
+                    void navigator.clipboard?.writeText(text);
+                    showToast(`Координаты скопированы: ${text}`);
+                  }}
+                  onUpdateLabel={
+                    isManualMap
+                      ? (nextLabel) => {
+                          const nextMaps = maps.map((mm) => (mm.id === m.id ? { ...mm, label: nextLabel } : mm));
+                          setMaps(nextMaps);
+                          void saveImmediately({ maps: nextMaps });
+                        }
+                      : undefined
+                  }
+                  onRemove={() => removeCards([m.id])}
+                />
               </div>
             );
           })}
