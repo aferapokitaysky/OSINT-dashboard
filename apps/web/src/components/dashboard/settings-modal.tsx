@@ -308,7 +308,7 @@ export function SettingsModal({
                     </div>
 
                     <p className="mt-3 flex items-center gap-1.5 text-[11px] text-zinc-500">
-                      <Lock className="h-3 w-3" /> Профиль видят только вошедшие в OSINT Whiteboard.
+                      <Lock className="h-3 w-3" /> Профиль видят только вошедшие в 0xDash.
                     </p>
                   </div>
                 </div>
@@ -645,7 +645,7 @@ export function SettingsModal({
                   </div>
                 </div>
                 <div className="rounded-2xl border border-white/[0.08] bg-[#141416] p-4">
-                  <p className="font-semibold text-white">OSINT Whiteboard Platform</p>
+                  <p className="font-semibold text-white">0xDash — OSINT Investigation Platform</p>
                   <p className="mt-1 text-[11px] text-zinc-500">
                     Локальный стек: Next.js 14 · NestJS · PostgreSQL 16 · Redis 7 · OpenSearch 2 · Docker Compose.
                   </p>

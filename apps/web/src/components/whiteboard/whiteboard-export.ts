@@ -19,7 +19,7 @@ export function buildMarkdownReport(
 ): string {
   const allEdges = [...graph.edges, ...manualEdges];
   const lines: string[] = [
-    `# OSINT Отчёт: ${investigation.title}`,
+    `# 0xDash OSINT Отчёт: ${investigation.title}`,
     '',
     `- **ID кейса:** \`${investigation.id}\``,
     `- **Статус:** ${investigation.status}`,
@@ -187,7 +187,7 @@ export function buildPrintableHtmlReport(
 <html lang="ru">
 <head>
 <meta charset="utf-8" />
-<title>OSINT Отчёт — ${escapeHtml(investigation.title)}</title>
+<title>0xDash OSINT Отчёт — ${escapeHtml(investigation.title)}</title>
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #141416; color: #e4e4e7; margin: 0; padding: 32px; line-height: 1.5; }
   h1 { margin: 0 0 8px; font-size: 24px; color: #fff; }

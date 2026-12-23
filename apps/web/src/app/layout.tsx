@@ -4,8 +4,9 @@ import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
 import { Providers } from "@/components/providers";
 
 export const metadata: Metadata = {
-  title: "Whiteboard OSINT — интерактивная доска для расследований",
-  description: "Бесконечная OSINT-доска: карточки, связи, проверка IP, доменов, email и граф расследований.",
+  title: "0xDash — интерактивная OSINT-доска для расследований",
+  description: "0xDash — бесконечная OSINT-доска: карточки, связи, 21+ бесплатных проверок, 2D/3D гео-карты, EXIF-анализ и граф расследований.",
+  icons: { icon: "/logo-0xdash.png" },
 };
 
 export default function RootLayout({

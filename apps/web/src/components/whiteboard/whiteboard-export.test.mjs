@@ -29,7 +29,7 @@ test('buildMarkdownReport formats IOC table, edges, clusters, and notes', () => 
     [],
     { n1: 100 },
   );
-  assert.ok(md.includes('# OSINT Отчёт: Operation Cobalt <Test>'));
+  assert.ok(md.includes('# 0xDash OSINT Отчёт: Operation Cobalt <Test>'));
   assert.ok(md.includes('`example.com`'));
   assert.ok(md.includes('100%'));
   assert.ok(md.includes('Infra'));

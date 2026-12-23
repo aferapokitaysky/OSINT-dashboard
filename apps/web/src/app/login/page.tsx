@@ -46,14 +46,13 @@ export default function LoginPage() {
   return (
     <main className="relative grid min-h-screen place-items-center overflow-hidden bg-[#141416] p-5 text-[#ececef]">
       <section className="animate-scale-up relative w-full max-w-md rounded-2xl border border-white/[0.09] bg-[#1c1c20] p-7 shadow-[0_24px_60px_-16px_rgba(0,0,0,0.8)] md:p-9">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.09] bg-[#27272c] text-zinc-100">
-            <Layers className="h-4 w-4" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold tracking-tight text-white">OSINT Board</p>
-            <p className="text-[11px] text-zinc-500">Интерактивная доска расследований</p>
-          </div>
+        <div className="flex flex-col gap-1.5">
+          <img
+            src="/logo-0xdash.png"
+            alt="0xDash"
+            className="h-11 w-auto self-start object-contain object-left select-none"
+          />
+          <p className="text-[11px] text-zinc-500">Интерактивная OSINT-доска расследований</p>
         </div>
 
         <h1 className="mt-7 text-xl font-semibold tracking-tight text-white">

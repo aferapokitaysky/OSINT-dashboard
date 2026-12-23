@@ -193,14 +193,17 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       >
         {/* Brand header */}
         <div className="flex h-12 items-center justify-between border-b border-white/[0.06] px-3.5">
-          <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.09] bg-[#202024] text-zinc-100">
-              <Layers className="h-3.5 w-3.5" />
-            </div>
-            {!collapsed && (
-              <span className="truncate text-[13px] font-semibold tracking-tight text-zinc-100">
-                OSINT Whiteboard
-              </span>
+          <Link href="/" className="flex items-center gap-2 overflow-hidden">
+            {collapsed ? (
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.09] bg-[#202024] font-mono text-[11px] font-bold text-white">
+                0x
+              </div>
+            ) : (
+              <img
+                src="/logo-0xdash.png"
+                alt="0xDash"
+                className="h-8 w-auto max-w-[155px] object-contain object-left select-none"
+              />
             )}
           </Link>
         </div>
