@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
@@ -7,12 +7,43 @@ import { AuthTokens, LoginDto, RegisterDto, SessionUser } from '@osint/types';
 import { randomBytes } from 'crypto';
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
   ) {}
+
+  async onModuleInit() {
+    const seedEnabled = this.configService.get<string>('SEED_ADMIN_ENABLED') ?? 'true';
+    if (seedEnabled === 'false' || seedEnabled === '0') return;
+
+    const email = (this.configService.get<string>('SEED_ADMIN_EMAIL') || 'admin@osint.local').trim().toLowerCase();
+    const password = this.configService.get<string>('SEED_ADMIN_PASSWORD') || 'Admin123!osint';
+    const displayName = this.configService.get<string>('SEED_ADMIN_NAME') || 'Admin';
+
+    try {
+      const existing = await this.prisma.user.findUnique({ where: { email } });
+      if (!existing) {
+        const rounds = Number(this.configService.get('BCRYPT_ROUNDS')) || 12;
+        const passwordHash = await bcrypt.hash(password, rounds);
+        await this.prisma.user.create({
+          data: {
+            email,
+            passwordHash,
+            displayName,
+            role: 'ADMIN',
+            isActive: true,
+          },
+        });
+        this.logger.log(`Seeded default ADMIN account (${email})`);
+      }
+    } catch (err) {
+      this.logger.warn(`Skipping default admin seed: ${(err as Error).message}`);
+    }
+  }
 
   async register(dto: RegisterDto): Promise<{ message: string }> {
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });

@@ -56,6 +56,11 @@ docker compose up -d --build
 - **NestJS API**: `http://localhost:4000/api/v1/health`
 - **Swagger документация**: `http://localhost:8080/api/docs`
 
+### Аккаунт по умолчанию (создаётся автоматически при первом старте)
+- **Email**: `admin@osint.local`
+- **Пароль**: `Admin123!osint`
+*(Настраивается через `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` в `.env`; для продакшена установите `SEED_ADMIN_ENABLED=false`.)*
+
 ### Автотесты
 
 ```bash

@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Layers, Lock, Mail, User } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/components/providers';
 import { Button } from '@/components/ui/primitives';
@@ -14,6 +14,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [requiresTotp, setRequiresTotp] = useState(false);
   const [error, setError] = useState('');
@@ -68,10 +69,10 @@ export default function LoginPage() {
 
         <form onSubmit={submit} className="mt-6 space-y-3.5">
           {mode === 'register' && (
-            <div className="relative">
-              <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+            <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.09] bg-[#141416] px-3.5 py-2.5 transition focus-within:border-[#6c8cd5] focus-within:ring-1 focus-within:ring-[#6c8cd5]/40">
+              <User className="h-4 w-4 shrink-0 text-zinc-500" />
               <input
-                className="field pl-10"
+                className="w-full bg-transparent text-sm text-zinc-100 outline-none placeholder:text-zinc-500"
                 placeholder="Имя пользователя"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
@@ -80,10 +81,10 @@ export default function LoginPage() {
             </div>
           )}
 
-          <div className="relative">
-            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.09] bg-[#141416] px-3.5 py-2.5 transition focus-within:border-[#6c8cd5] focus-within:ring-1 focus-within:ring-[#6c8cd5]/40">
+            <Mail className="h-4 w-4 shrink-0 text-zinc-500" />
             <input
-              className="field pl-10"
+              className="w-full bg-transparent text-sm text-zinc-100 outline-none placeholder:text-zinc-500"
               type="email"
               placeholder="Email"
               value={email}
@@ -92,17 +93,26 @@ export default function LoginPage() {
             />
           </div>
 
-          <div className="relative">
-            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.09] bg-[#141416] px-3.5 py-2.5 transition focus-within:border-[#6c8cd5] focus-within:ring-1 focus-within:ring-[#6c8cd5]/40">
+            <Lock className="h-4 w-4 shrink-0 text-zinc-500" />
             <input
-              className="field pl-10"
-              type="password"
+              className="w-full bg-transparent text-sm text-zinc-100 outline-none placeholder:text-zinc-500"
+              type={showPassword ? 'text' : 'password'}
               minLength={8}
               placeholder="Пароль"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              tabIndex={-1}
+              title={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+              className="shrink-0 text-zinc-500 transition hover:text-zinc-200"
+            >
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
           </div>
 
           {requiresTotp && (
