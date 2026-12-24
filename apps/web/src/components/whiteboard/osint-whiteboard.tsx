@@ -3511,11 +3511,38 @@ export function OsintWhiteboard({
         />
       )}
 
-      {/* 3D Interactive Graph Modal */}
+      {/* 3D Interactive Physics Graph Modal (includes entities, OSINT results, maps & notes) */}
       {view3DOpen && (
         <Whiteboard3DModal
-          nodes={graph.nodes.filter((n) => !hiddenIds.includes(n.id))}
-          edges={[...graph.edges, ...manualEdges]}
+          nodes={[
+            ...graph.nodes
+              .filter((n) => !hiddenIds.includes(n.id))
+              .map((n) => ({
+                id: n.id,
+                label: n.label,
+                kind: n.kind,
+                subtitle: (n.riskScore ?? 0) > 0 ? `Риск: ${n.riskScore?.toFixed(0)}` : undefined,
+              })),
+            ...resultCards.map((rc) => ({
+              id: rc.id,
+              label: `${rc.result.provider}: ${rc.entityValue}`,
+              kind: 'RESULT',
+              subtitle: `${rc.result.status} · ${rc.result.durationMs}ms`,
+            })),
+            ...allMaps.map((m) => ({
+              id: m.id,
+              label: m.label,
+              kind: 'GEO_MAP',
+              subtitle: `${m.lat.toFixed(4)}, ${m.lon.toFixed(4)}`,
+            })),
+            ...notes.map((n) => ({
+              id: n.id,
+              label: n.title || 'Заметка',
+              kind: 'NOTE',
+              subtitle: n.body ? n.body.slice(0, 48) : undefined,
+            })),
+          ]}
+          edges={allEdges.map((e) => ({ id: e.id, source: e.source, target: e.target, label: e.label }))}
           clusters={clusters}
           onFocusNode={(id) => focusCard(id)}
           onClose={() => setView3DOpen(false)}
