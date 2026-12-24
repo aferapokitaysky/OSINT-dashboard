@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  Copy,
   Globe,
   Maximize2,
   RotateCcw,
@@ -9,6 +11,7 @@ import {
   SlidersHorizontal,
   X,
   ExternalLink,
+  Link2,
 } from 'lucide-react';
 import type { BoardCluster } from '@/lib/api';
 import {
@@ -73,11 +76,15 @@ function loadSettings(): Graph3DSettings {
 }
 
 function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
+  let clean = hex.replace('#', '');
+  if (clean.length === 3) {
+    clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+  }
   if (clean.length !== 6) return `rgba(180,185,198,${alpha})`;
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return `rgba(180,185,198,${alpha})`;
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
@@ -95,6 +102,8 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hovered, setHovered] = useState<ProjectedNode3D | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [inspectorRaw, setInspectorRaw] = useState(false);
+  const [copiedInspector, setCopiedInspector] = useState(false);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -193,11 +202,12 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
     alphaRef.current = 1;
   }, []);
 
-  // ESC closes settings first, then 3D modal; WASD / Arrows glide camera smoothly
+  // ESC closes settings -> inspector -> 3D modal; WASD / Arrows glide camera smoothly
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (settingsOpen) setSettingsOpen(false);
+        else if (selectedIdRef.current) setSelectedId(null);
         else onClose();
         return;
       }
@@ -578,6 +588,18 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
     [selectedId, nodes],
   );
 
+  const selectedNeighbors = useMemo(() => {
+    if (!selectedNode) return [];
+    const nSet = neighborMap.get(selectedNode.id);
+    if (!nSet) return [];
+    return nodes.filter((n) => n.id !== selectedNode.id && nSet.has(n.id));
+  }, [selectedNode, neighborMap, nodes]);
+
+  useEffect(() => {
+    setInspectorRaw(false);
+    setCopiedInspector(false);
+  }, [selectedId]);
+
   return (
     <div className="fixed inset-0 z-50 overflow-hidden select-none" style={{ backgroundColor: settings.bgColor }}>
       {/* Interactive 3D Canvas */}
@@ -804,41 +826,209 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
         </aside>
       )}
 
-      {/* Selected / Hovered Info Pill at bottom-left */}
-      {(selectedNode || hovered) && (
-        <div className="liquid-glass-pill fixed bottom-5 left-5 z-30 flex items-center gap-3 rounded-2xl px-4 py-2.5 text-xs text-zinc-100">
-          <div className="min-w-0 max-w-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#98aee2]">
-                {selectedNode?.kind ?? hovered?.kind}
-              </span>
-              {hovered && (
-                <span className="font-mono text-[10px] text-zinc-500">
-                  {hovered.degree} связ.
+      {/* Rich 3D Node Inspector Card (opens on clicking any 3D sphere) */}
+      {selectedNode && (
+        <aside className="fixed left-4 top-16 bottom-12 z-40 flex w-[330px] max-w-[calc(100vw-2rem)] flex-col rounded-2xl border border-white/[0.1] bg-[#18181c]/95 shadow-[0_24px_64px_rgba(0,0,0,0.78)] backdrop-blur-xl">
+          {/* Header */}
+          <div className="border-b border-white/[0.08] px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="rounded-md bg-[#6c8cd5]/20 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#98aee2]">
+                  {selectedNode.kind}
                 </span>
-              )}
+                {selectedNode.meta?.status && (
+                  <span
+                    className={`font-mono text-[10px] font-semibold uppercase ${
+                      selectedNode.meta.status === 'OK'
+                        ? 'text-emerald-400'
+                        : selectedNode.meta.status === 'ERROR'
+                          ? 'text-rose-400'
+                          : 'text-zinc-400'
+                    }`}
+                  >
+                    {selectedNode.meta.status === 'OK' ? 'SUCCESS' : selectedNode.meta.status}
+                  </span>
+                )}
+                {(selectedNode.meta?.riskScore ?? 0) > 0 && (
+                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                    Риск {selectedNode.meta?.riskScore?.toFixed(0)}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(selectedNode.label);
+                    setCopiedInspector(true);
+                    setTimeout(() => setCopiedInspector(false), 1500);
+                  }}
+                  title="Копировать значение"
+                  className="rounded-lg p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  {copiedInspector ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  title="Закрыть карточку (Esc)"
+                  className="rounded-lg p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-            <div className="truncate font-medium text-white">
-              {selectedNode?.label ?? hovered?.label}
-            </div>
-            {(selectedNode?.subtitle ?? hovered?.subtitle) && (
-              <div className="truncate text-[10.5px] text-zinc-400">
-                {selectedNode?.subtitle ?? hovered?.subtitle}
+            <h4 className="mt-2 break-all font-mono text-xs font-semibold text-white">{selectedNode.label}</h4>
+            {selectedNode.subtitle && (
+              <p className="mt-0.5 text-[11px] text-zinc-400">{selectedNode.subtitle}</p>
+            )}
+            {selectedNode.meta?.rawJson !== undefined && (
+              <div className="mt-2.5 flex items-center gap-3 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setInspectorRaw(false)}
+                  className={`pb-0.5 transition ${!inspectorRaw ? 'border-b border-[#6c8cd5] text-white font-medium' : 'text-zinc-500 hover:text-zinc-300'}`}
+                >
+                  Structured
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectorRaw(true)}
+                  className={`pb-0.5 transition ${inspectorRaw ? 'border-b border-[#6c8cd5] text-white font-medium' : 'text-zinc-500 hover:text-zinc-300'}`}
+                >
+                  Raw JSON
+                </button>
               </div>
             )}
           </div>
-          {selectedNode && (
+
+          {/* Scrollable Body */}
+          <div className="wb-scroll flex-1 space-y-3 overflow-y-auto px-4 py-3 text-xs select-text">
+            {selectedNode.meta?.avatarUrl && !inspectorRaw && (
+              <div className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-black/30 p-2">
+                <img
+                  src={selectedNode.meta.avatarUrl}
+                  alt={selectedNode.label}
+                  className="h-10 w-10 rounded-full border border-white/15 object-cover"
+                />
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-white">{selectedNode.label}</div>
+                  <div className="text-[10.5px] text-zinc-400">Аватар профиля</div>
+                </div>
+              </div>
+            )}
+
+            {selectedNode.meta?.screenshotUrl && !inspectorRaw && (
+              <a
+                href={selectedNode.meta.screenshotUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block overflow-hidden rounded-xl border border-white/10 bg-black/40"
+              >
+                <img
+                  src={selectedNode.meta.screenshotUrl}
+                  alt={selectedNode.label}
+                  className="h-28 w-full object-cover object-top"
+                />
+              </a>
+            )}
+
+            {inspectorRaw && selectedNode.meta?.rawJson !== undefined ? (
+              <pre className="whitespace-pre-wrap break-all rounded-xl border border-white/[0.07] bg-[#111114] p-2.5 font-mono text-[10.5px] text-zinc-300">
+                {JSON.stringify(selectedNode.meta.rawJson, null, 2)}
+              </pre>
+            ) : selectedNode.details && selectedNode.details.length > 0 ? (
+              <dl className="space-y-2">
+                {selectedNode.details.map(([k, v], idx) => (
+                  <div key={`${k}-${idx}`} className="border-b border-white/[0.05] pb-1.5 last:border-0">
+                    <dt className="font-mono text-[10px] text-zinc-500">{k}</dt>
+                    <dd className="mt-0.5 break-all font-mono text-[11px] text-zinc-200 whitespace-pre-wrap">
+                      {/^https?:\/\/\S+$/i.test(v) ? (
+                        <a
+                          href={v}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#98aee2] underline decoration-[#6c8cd5]/50 hover:text-white"
+                        >
+                          {v}
+                        </a>
+                      ) : (
+                        v
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="text-zinc-500">Нет дополнительных полей для этого узла.</p>
+            )}
+
+            {/* Connected 3D Neighbors (click any to jump right inside 3D!) */}
+            {selectedNeighbors.length > 0 && (
+              <div className="border-t border-white/[0.08] pt-3">
+                <div className="mb-2 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <Link2 className="h-3 w-3 text-[#98aee2]" />
+                  <span>Связанные узлы ({selectedNeighbors.length})</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedNeighbors.slice(0, 12).map((nb) => (
+                    <button
+                      key={nb.id}
+                      type="button"
+                      onClick={() => setSelectedId(nb.id)}
+                      className="max-w-full truncate rounded-lg border border-white/[0.08] bg-[#202026] px-2 py-1 text-[10.5px] text-zinc-200 transition hover:border-[#6c8cd5] hover:text-white"
+                    >
+                      {nb.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Footer Actions */}
+          <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] px-4 py-2.5">
+            {selectedNode.meta?.lat !== undefined && selectedNode.meta?.lon !== undefined ? (
+              <a
+                href={`https://www.openstreetmap.org/?mlat=${selectedNode.meta.lat}&mlon=${selectedNode.meta.lon}#map=14/${selectedNode.meta.lat}/${selectedNode.meta.lon}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] text-zinc-300 transition hover:bg-white/10 hover:text-white"
+              >
+                <Globe className="h-3 w-3" /> Карта OSM
+              </a>
+            ) : (
+              <span className="font-mono text-[10px] text-zinc-500">
+                {selectedNode.details?.length ?? 0} полей · {selectedNeighbors.length} связ.
+              </span>
+            )}
             <button
               type="button"
               onClick={() => {
                 onFocusNode(selectedNode.id);
                 onClose();
               }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#6c8cd5] px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#7d9be0]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#6c8cd5] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#7d9be0]"
             >
-              <ExternalLink className="h-3 w-3" /> На доску
+              <ExternalLink className="h-3 w-3" /> На 2D-доску
             </button>
-          )}
+          </div>
+        </aside>
+      )}
+
+      {/* Compact Hover Tooltip at bottom-left when nothing is selected */}
+      {!selectedNode && hovered && (
+        <div className="pointer-events-none liquid-glass-pill fixed bottom-5 left-5 z-30 flex items-center gap-3 rounded-2xl px-4 py-2.5 text-xs text-zinc-100">
+          <div className="min-w-0 max-w-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#98aee2]">
+                {hovered.kind}
+              </span>
+              <span className="font-mono text-[10px] text-zinc-500">{hovered.degree} связ.</span>
+            </div>
+            <div className="truncate font-medium text-white">{hovered.label}</div>
+            <div className="text-[10px] text-zinc-400">Кликните — открыть подробную информацию</div>
+          </div>
         </div>
       )}
 

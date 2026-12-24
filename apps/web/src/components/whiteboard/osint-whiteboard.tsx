@@ -3512,35 +3512,78 @@ export function OsintWhiteboard({
         />
       )}
 
-      {/* 3D Interactive Physics Graph Modal (includes entities, OSINT results, maps & notes) */}
+      {/* 3D Interactive Physics Graph Modal (includes entities, OSINT results, maps & notes with full inspector details) */}
       {view3DOpen && (
         <Whiteboard3DModal
           nodes={[
             ...graph.nodes
               .filter((n) => !hiddenIds.includes(n.id))
-              .map((n) => ({
-                id: n.id,
-                label: n.label,
-                kind: n.kind,
-                subtitle: (n.riskScore ?? 0) > 0 ? `Риск: ${n.riskScore?.toFixed(0)}` : undefined,
-              })),
-            ...resultCards.map((rc) => ({
-              id: rc.id,
-              label: `${rc.result.provider}: ${rc.entityValue}`,
-              kind: 'RESULT',
-              subtitle: `${rc.result.status} · ${rc.result.durationMs}ms`,
-            })),
+              .map((n) => {
+                const details: Array<[string, string]> = [
+                  ['Тип индикатора', n.kind],
+                  ['Значение', n.label],
+                  ['Результатов OSINT', String(n.results?.length ?? 0)],
+                  ['Находок / сигналов', String(n.findings?.length ?? 0)],
+                ];
+                if (cardConfidence[n.id] !== undefined) {
+                  details.push(['Уверенность', `${cardConfidence[n.id]}%`]);
+                }
+                for (const f of (n.findings ?? []).slice(0, 6)) {
+                  details.push([`${f.severity} · ${f.source}`, f.title || f.description]);
+                }
+                return {
+                  id: n.id,
+                  label: n.label,
+                  kind: n.kind,
+                  subtitle: (n.riskScore ?? 0) > 0 ? `Риск: ${n.riskScore?.toFixed(0)} · ${n.results?.length ?? 0} пров.` : `${n.results?.length ?? 0} результатов OSINT`,
+                  details,
+                  meta: { riskScore: n.riskScore },
+                };
+              }),
+            ...resultCards.map((rc) => {
+              const raw = (rc.result.data ?? {}) as Record<string, unknown>;
+              const avatarUrl = typeof raw.avatar_url === 'string' ? raw.avatar_url : null;
+              const screenshotUrl =
+                typeof raw.screenshot_url === 'string'
+                  ? raw.screenshot_url
+                  : typeof raw.urlscan_screenshot === 'string'
+                    ? raw.urlscan_screenshot
+                    : null;
+              const rows = flattenEntries(rc.result.data);
+              return {
+                id: rc.id,
+                label: `${rc.result.provider}: ${rc.entityValue}`,
+                kind: 'RESULT',
+                subtitle: `${rc.result.status === 'OK' ? 'SUCCESS' : rc.result.status} · ${rc.result.durationMs}ms · ${rows.length} полей`,
+                details: (rc.result.error ? [['Ошибка', rc.result.error]] : rows) as Array<[string, string]>,
+                meta: {
+                  status: rc.result.status,
+                  durationMs: rc.result.durationMs,
+                  avatarUrl,
+                  screenshotUrl,
+                  rawJson: rc.result.data,
+                },
+              };
+            }),
             ...allMaps.map((m) => ({
               id: m.id,
               label: m.label,
               kind: 'GEO_MAP',
-              subtitle: `${m.lat.toFixed(4)}, ${m.lon.toFixed(4)}`,
+              subtitle: `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`,
+              details: [
+                ['Локация', m.label],
+                ['Широта (lat)', m.lat.toFixed(6)],
+                ['Долгота (lon)', m.lon.toFixed(6)],
+                ['OpenStreetMap', `https://www.openstreetmap.org/?mlat=${m.lat}&mlon=${m.lon}#map=14/${m.lat}/${m.lon}`],
+              ] as Array<[string, string]>,
+              meta: { lat: m.lat, lon: m.lon },
             })),
             ...notes.map((n) => ({
               id: n.id,
               label: n.title || 'Заметка',
               kind: 'NOTE',
-              subtitle: n.body ? n.body.slice(0, 48) : undefined,
+              subtitle: n.body ? n.body.slice(0, 60) : 'Пустая заметка',
+              details: [['Текст заметки', n.body || 'Пусто']] as Array<[string, string]>,
             })),
           ]}
           edges={allEdges.map((e) => ({ id: e.id, source: e.source, target: e.target, label: e.label }))}

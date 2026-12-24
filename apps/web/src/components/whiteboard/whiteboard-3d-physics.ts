@@ -5,6 +5,17 @@ export interface Node3DInput {
   subtitle?: string;
   accentColor?: string;
   baseRadius?: number;
+  details?: Array<[string, string]>;
+  meta?: {
+    status?: string;
+    durationMs?: number;
+    riskScore?: number;
+    avatarUrl?: string | null;
+    screenshotUrl?: string | null;
+    rawJson?: unknown;
+    lat?: number;
+    lon?: number;
+  };
 }
 
 export interface Edge3DInput {
