@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, MapPin, Plane, Car, Navigation, ExternalLink } from 'lucide-react';
 import type { BoardMapCard } from '@/lib/api';
+import { GlassSelect } from '@/components/ui/primitives';
 import { estimateTravelTimes, haversineKm } from './whiteboard-geometry';
 
 interface Props {
@@ -187,25 +188,21 @@ export function GlobalGeoMapModal({ maps, onFocusCard, onClose }: Props) {
               Расстояние и время в пути
             </div>
             <div className="grid grid-cols-2 gap-1.5">
-              <select
+              <GlassSelect
                 value={pointAId}
-                onChange={(e) => setPointAId(e.target.value)}
-                className="rounded-lg border border-white/10 bg-[#141416] px-2 py-1 text-[11px] text-zinc-200 outline-none"
-              >
-                {maps.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
-              <select
+                onChange={setPointAId}
+                placeholder="Точка A…"
+                options={maps.map((m) => ({ value: m.id, label: m.label }))}
+              />
+              <GlassSelect
                 value={pointBId}
-                onChange={(e) => setPointBId(e.target.value)}
-                className="rounded-lg border border-white/10 bg-[#141416] px-2 py-1 text-[11px] text-zinc-200 outline-none"
-              >
-                <option value="">Точка B…</option>
-                {maps.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
+                onChange={setPointBId}
+                placeholder="Точка B…"
+                options={[
+                  { value: '', label: 'Точка B…' },
+                  ...maps.map((m) => ({ value: m.id, label: m.label })),
+                ]}
+              />
             </div>
             {travel ? (
               <div className="mt-2.5 flex items-center justify-between rounded-xl bg-black/35 px-3 py-2 font-mono text-[11px]">
