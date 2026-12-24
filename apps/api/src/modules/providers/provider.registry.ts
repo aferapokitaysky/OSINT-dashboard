@@ -122,6 +122,10 @@ export class ProviderRegistry implements OnModuleInit {
     return `${key.slice(0, 4)}••••${key.slice(-4)}`;
   }
 
+  supportsApiKey(name: string): boolean {
+    return Boolean(this.keyedFactories[name]);
+  }
+
   getKeyInfo(name: string): { maskedKey: string | null; source: 'ui' | 'env' | null } {
     const cfg = this.keyedFactories[name];
     if (!cfg) return { maskedKey: null, source: null };

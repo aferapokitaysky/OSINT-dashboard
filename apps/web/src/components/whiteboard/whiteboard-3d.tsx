@@ -201,6 +201,7 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
         else onClose();
         return;
       }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
         keysRef.current.add(e.key);
       }
@@ -208,11 +209,16 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.key);
     };
+    const onBlur = () => {
+      keysRef.current.clear();
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [settingsOpen, onClose]);
 
@@ -589,6 +595,16 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
           hovered ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
         }`}
       />
+
+      {/* Empty board state in 3D */}
+      {nodes.length === 0 && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center">
+          <div className="liquid-glass-pill rounded-2xl px-6 py-4 text-center text-xs text-zinc-300">
+            <p className="font-semibold text-white">На доске пока нет узлов для 3D-графа</p>
+            <p className="mt-1 text-zinc-400">Добавьте индикаторы на 2D-доску и откройте 3D снова.</p>
+          </div>
+        </div>
+      )}
 
       {/* Top-Left Pill (exact match to screenshot: 3D Граф · N узлов · M связей · Ctrl+перетаскивание — кластер) */}
       <div className="liquid-glass-pill fixed left-4 top-4 z-30 flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11.5px] text-zinc-200">

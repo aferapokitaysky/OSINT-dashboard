@@ -41,6 +41,7 @@ export class ProvidersController {
         description: provider.meta.description,
         supports: provider.meta.supports,
         requiresApiKey: provider.meta.requiresApiKey,
+        supportsApiKey: this.providerRegistry.supportsApiKey(provider.meta.name),
         freeTier: provider.meta.freeTier,
         homepage: provider.meta.homepage,
         enabled: provider.isEnabled(),

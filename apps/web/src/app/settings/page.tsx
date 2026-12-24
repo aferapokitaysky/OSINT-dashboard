@@ -40,14 +40,15 @@ export default function SettingsPage() {
   });
 
   const list = providers.data ?? [];
-  const keyProvidersCount = list.filter((p) => p.requiresApiKey).length;
+  const acceptsKey = (p: Provider) => Boolean(p.supportsApiKey || p.requiresApiKey || p.name === 'shodan');
+  const keyProvidersCount = list.filter(acceptsKey).length;
   const freeActiveCount = list.filter((p) => !p.requiresApiKey && p.enabled).length;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return list
       .filter((p) => {
-        if (filterTab === 'keys') return Boolean(p.requiresApiKey);
+        if (filterTab === 'keys') return acceptsKey(p);
         if (filterTab === 'free') return !p.requiresApiKey;
         return true;
       })
@@ -60,7 +61,7 @@ export default function SettingsPage() {
           p.supports.some((s) => s.toLowerCase().includes(q))
         );
       })
-      .sort((a, b) => Number(Boolean(b.requiresApiKey)) - Number(Boolean(a.requiresApiKey)));
+      .sort((a, b) => Number(acceptsKey(b)) - Number(acceptsKey(a)));
   }, [list, filterTab, search]);
 
   return (
@@ -184,7 +185,7 @@ export default function SettingsPage() {
                       </div>
                     </div>
 
-                    {provider.requiresApiKey && (
+                    {acceptsKey(provider) && (
                       <div className="rounded-xl border border-white/[0.07] bg-[#141416] p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 mb-2">
                           <span className="flex items-center gap-1.5">

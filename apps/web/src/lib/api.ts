@@ -20,6 +20,7 @@ export interface Provider {
   supports: EntityKind[];
   enabled: boolean;
   requiresApiKey?: boolean;
+  supportsApiKey?: boolean;
   freeTier?: string;
   homepage?: string;
   status?: string;

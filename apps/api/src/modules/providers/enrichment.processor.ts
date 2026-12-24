@@ -92,18 +92,21 @@ export class EnrichmentProcessor extends WorkerHost {
           let relationCount = 0;
           if (resultEnvelope.relatedEntities?.length) {
             for (const rel of resultEnvelope.relatedEntities) {
-              const relNormalized = rel.value.trim().toLowerCase();
+              const relNormalized = rel.value?.trim().toLowerCase();
+              if (!relNormalized) continue;
 
               const toEntity = await this.prisma.entity.upsert({
                 where: { kind_normalized: { kind: rel.kind as any, normalized: relNormalized } },
                 update: {},
                 create: {
                   kind: rel.kind as any,
-                  value: rel.value,
+                  value: rel.value.trim(),
                   normalized: relNormalized,
                   createdById: job.data.requestedBy,
                 },
               });
+
+              if (toEntity.id === entityId) continue;
 
               await this.prisma.entityRelation.upsert({
                 where: {
