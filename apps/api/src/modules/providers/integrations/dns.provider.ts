@@ -22,32 +22,53 @@ export class DnsProvider extends BaseProvider {
     const { value } = ctx;
 
     try {
-      const [a, mx, txt, ns] = await Promise.allSettled([
+      const [a, aaaa, mx, txt, ns, cname, caa, dmarc] = await Promise.allSettled([
         dns.resolve4(value),
+        dns.resolve6(value),
         dns.resolveMx(value),
         dns.resolveTxt(value),
         dns.resolveNs(value),
+        dns.resolveCname(value),
+        dns.resolveCaa(value),
+        dns.resolveTxt(`_dmarc.${value}`),
       ]);
+
+      const txtRecords = txt.status === 'fulfilled' ? txt.value.map((r) => r.join('')) : [];
+      const dmarcRecords = dmarc.status === 'fulfilled' ? dmarc.value.map((r) => r.join('')) : [];
+      const spf = txtRecords.find((t) => t.toLowerCase().startsWith('v=spf1'));
 
       const data: any = {
         a: a.status === 'fulfilled' ? a.value : [],
+        aaaa: aaaa.status === 'fulfilled' ? aaaa.value : [],
+        cname: cname.status === 'fulfilled' ? cname.value : [],
         mx: mx.status === 'fulfilled' ? mx.value : [],
-        txt: txt.status === 'fulfilled' ? txt.value : [],
         ns: ns.status === 'fulfilled' ? ns.value : [],
+        caa: caa.status === 'fulfilled' ? caa.value : [],
+        spf: spf || undefined,
+        dmarc: dmarcRecords[0] || undefined,
+        txt: txtRecords,
       };
 
       const relatedEntities = [];
 
-      // Add IP addresses from A records
-      if (Array.isArray(data.a)) {
-        for (const ip of data.a) {
-          relatedEntities.push({
-            kind: EntityKind.IP,
-            value: ip,
-            relation: 'resolves_to',
-            confidence: 1.0,
-          });
-        }
+      // Add IP addresses from A and AAAA records
+      for (const ip of [...data.a, ...data.aaaa]) {
+        relatedEntities.push({
+          kind: EntityKind.IP,
+          value: ip,
+          relation: 'resolves_to',
+          confidence: 1.0,
+        });
+      }
+
+      // Add CNAME targets
+      for (const target of data.cname) {
+        relatedEntities.push({
+          kind: EntityKind.DOMAIN,
+          value: target,
+          relation: 'cname_target',
+          confidence: 0.95,
+        });
       }
 
       // Add mail servers from MX records

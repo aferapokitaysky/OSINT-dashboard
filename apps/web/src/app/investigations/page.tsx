@@ -1,113 +1,253 @@
 'use client';
 
-import React from 'react';
-import { ShieldAlert, Plus, Calendar, Clock, User, ChevronRight, Search } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { FormEvent, Suspense, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Folder, FolderPlus, Plus, X } from 'lucide-react';
+import { api } from '@/lib/api';
+import { getAllFolders, getBoardFolder, loadStoredFolders, saveStoredFolders } from '@/lib/folders';
+import { BOARD_TEMPLATES } from '@/lib/board-templates';
+import { BoardCard } from '@/components/dashboard/board-card';
+import { Button, EmptyState, QueryError, Skeleton } from '@/components/ui/primitives';
 
-const investigations = [
-  { 
-    id: 'INV-2026-001', 
-    title: 'Phishing Campaign: Bank of Nexus', 
-    status: 'ACTIVE', 
-    priority: 'HIGH',
-    updated: '12m ago',
-    operator: 'Operator #2027',
-    entities: 14
-  },
-  { 
-    id: 'INV-2026-002', 
-    title: 'Suspicious Domain: crypto-verify.sh', 
-    status: 'PENDING', 
-    priority: 'MEDIUM',
-    updated: '2h ago',
-    operator: 'System',
-    entities: 5
-  },
-  { 
-    id: 'INV-2026-003', 
-    title: 'IP Block Analysis: Subnet 192.168.x.x', 
-    status: 'COMPLETED', 
-    priority: 'LOW',
-    updated: '1d ago',
-    operator: 'Operator #1994',
-    entities: 142
-  },
-];
+function BoardsContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const client = useQueryClient();
+  const activeFolder = searchParams.get('folder');
+
+  const [creatingBoard, setCreatingBoard] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [templateId, setTemplateId] = useState('blank');
+  const [folderName, setFolderName] = useState('');
+  const [folderTick, setFolderTick] = useState(0);
+
+  const list = useQuery({ queryKey: ['investigations'], queryFn: () => api.investigations() });
+
+  useEffect(() => {
+    const onChange = () => setFolderTick((t) => t + 1);
+    window.addEventListener('osint:folders-changed', onChange);
+    return () => window.removeEventListener('osint:folders-changed', onChange);
+  }, []);
+
+  const allItems = useMemo(() => list.data?.items ?? [], [list.data]);
+  const folders = useMemo(() => {
+    void folderTick;
+    return getAllFolders(allItems);
+  }, [allItems, folderTick]);
+
+  const visibleItems = useMemo(
+    () => (activeFolder ? allItems.filter((b) => getBoardFolder(b) === activeFolder) : allItems),
+    [allItems, activeFolder],
+  );
+
+  const createBoard = useMutation({
+    mutationFn: async () => {
+      const created = await api.createInvestigation({
+        title: title.trim(),
+        description: description.trim() || undefined,
+        tags: activeFolder ? [`folder:${activeFolder}`] : [],
+      });
+      const tpl = BOARD_TEMPLATES.find((t) => t.id === templateId);
+      if (tpl && tpl.notes.length > 0) {
+        await api.saveGraph(created.id, {
+          notes: tpl.notes.map((n) => ({ ...n, id: `${n.id}-${Date.now()}` })),
+          positions: {},
+          maps: [],
+          manualEdges: [],
+          hiddenIds: [],
+          cardColors: {},
+          clusters: [],
+          strokes: [],
+        }).catch(() => null);
+      }
+      return created;
+    },
+    onSuccess: (created) => {
+      client.invalidateQueries({ queryKey: ['investigations'] });
+      setTitle('');
+      setDescription('');
+      setTemplateId('blank');
+      setCreatingBoard(false);
+      router.push(`/investigations/${created.id}`);
+    },
+  });
+
+  function submitBoard(e: FormEvent) {
+    e.preventDefault();
+    if (title.trim()) createBoard.mutate();
+  }
+
+  function submitFolder(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = folderName.trim();
+    if (!trimmed) return;
+    saveStoredFolders([...loadStoredFolders(), trimmed]);
+    setFolderName('');
+    setCreatingFolder(false);
+    router.push(`/investigations?folder=${encodeURIComponent(trimmed)}`);
+  }
+
+  return (
+    <div className="mx-auto max-w-[1400px] animate-fade-up space-y-6 pb-12">
+      {/* Header matching Screenshot 2 */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-white">
+            {activeFolder ? `Папка: ${activeFolder} (${visibleItems.length})` : `Мои доски (${visibleItems.length})`}
+          </h1>
+          <p className="mt-1 text-xs text-zinc-500">
+            {activeFolder
+              ? 'Все доски и расследования внутри этой папки'
+              : 'Все сохранённые интерактивные проекты и расследования'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={() => { setCreatingFolder((v) => !v); setCreatingBoard(false); }}>
+            <FolderPlus className="h-3.5 w-3.5" /> Новая папка
+          </Button>
+          <button
+            type="button"
+            onClick={() => { setCreatingBoard((v) => !v); setCreatingFolder(false); }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#6c8cd5] px-4 py-2 text-xs font-semibold text-white shadow-md shadow-[#6c8cd5]/20 transition hover:bg-[#7d9ce0]"
+          >
+            {creatingBoard ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {creatingBoard ? 'Отмена' : 'Создать доску'}
+          </button>
+        </div>
+      </div>
+
+      {/* Folder tabs strip */}
+      {folders.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => router.push('/investigations')}
+            className={`rounded-lg px-3 py-1.5 text-xs transition ${
+              !activeFolder ? 'bg-[#27272c] text-white font-medium' : 'text-zinc-400 hover:bg-[#202024] hover:text-zinc-200'
+            }`}
+          >
+            Все доски ({allItems.length})
+          </button>
+          {folders.map((folder) => {
+            const count = allItems.filter((b) => getBoardFolder(b) === folder).length;
+            const active = activeFolder === folder;
+            return (
+              <button
+                key={folder}
+                type="button"
+                onClick={() => router.push(`/investigations?folder=${encodeURIComponent(folder)}`)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition ${
+                  active ? 'bg-[#27272c] text-white font-medium' : 'text-zinc-400 hover:bg-[#202024] hover:text-zinc-200'
+                }`}
+              >
+                <Folder className="h-3.5 w-3.5 text-zinc-500" />
+                {folder} <span className="font-mono text-[10px] text-zinc-500">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Inline Create Folder form */}
+      {creatingFolder && (
+        <form onSubmit={submitFolder} className="glass-panel animate-scale-up flex flex-wrap items-center gap-3 p-4">
+          <input
+            value={folderName}
+            onChange={(e) => setFolderName(e.target.value)}
+            placeholder="Название папки (например: Кейсы 2026)"
+            className="field max-w-sm"
+            autoFocus
+            required
+          />
+          <Button type="submit">Создать папку</Button>
+          <Button type="button" variant="ghost" onClick={() => setCreatingFolder(false)}>Отмена</Button>
+        </form>
+      )}
+
+      {/* Inline Create Board form */}
+      {creatingBoard && (
+        <form onSubmit={submitBoard} className="glass-panel animate-scale-up grid gap-3 p-4 md:grid-cols-[1fr_1fr_auto]">
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={activeFolder ? `Новая доска в папке «${activeFolder}»` : 'Название доски'}
+            className="field"
+            autoFocus
+            required
+          />
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Описание (необязательно)"
+            className="field"
+          />
+          <Button type="submit" loading={createBoard.isPending}>Создать и открыть</Button>
+          <div className="flex flex-wrap items-center gap-1.5 md:col-span-3">
+            <span className="mr-1 text-[11px] text-zinc-500">Шаблон:</span>
+            {BOARD_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => {
+                  setTemplateId(tpl.id);
+                  if (!title.trim()) setTitle(tpl.defaultTitle);
+                }}
+                title={tpl.description}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] transition ${
+                  templateId === tpl.id
+                    ? 'border-[#6c8cd5] bg-[#6c8cd5]/20 text-white font-medium'
+                    : 'border-white/[0.08] bg-[#141416] text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {tpl.name}
+              </button>
+            ))}
+          </div>
+          {createBoard.isError && <p className="text-xs text-rose-300 md:col-span-3">{createBoard.error.message}</p>}
+        </form>
+      )}
+
+      {list.isLoading && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((x) => <Skeleton key={x} className="h-44" />)}
+        </div>
+      )}
+      {list.isError && <QueryError error={list.error} />}
+      {!list.isLoading && !list.isError && visibleItems.length === 0 && (
+        <EmptyState
+          title={activeFolder ? `В папке «${activeFolder}» пока пусто` : 'Досок пока нет'}
+          description={
+            activeFolder
+              ? 'Нажмите «Создать доску», чтобы создать новую доску прямо в этой папке, или перенесите существующую через меню ⋮.'
+              : 'Создайте первую интерактивную доску для OSINT-расследования.'
+          }
+          action={
+            <Button onClick={() => setCreatingBoard(true)}>
+              <Plus className="h-3.5 w-3.5" /> Создать доску
+            </Button>
+          }
+        />
+      )}
+
+      {visibleItems.length > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {visibleItems.map((item) => (
+            <BoardCard key={item.id} item={item} folders={folders} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function InvestigationsPage() {
   return (
-    <div className="max-w-6xl mx-auto pt-12 animate-fade-up">
-      <div className="flex items-end justify-between mb-12">
-        <div>
-          <h1 className="title-serif text-5xl mb-2">Investigations</h1>
-          <p className="text-brand-gray-300">Manage active dossiers and analytical case files.</p>
-        </div>
-        <button className="flex items-center gap-2 px-6 py-3 bg-white text-black rounded-2xl hover:opacity-90 transition-all active:scale-95">
-          <Plus className="w-4 h-4" />
-          <span className="text-[10px] uppercase tracking-[0.2em] font-bold">New Dossier</span>
-        </button>
-      </div>
-
-      <div className="glass-panel p-2 mb-8 flex items-center gap-4">
-        <div className="flex-1 flex items-center gap-3 px-6 py-3 bg-white/5 rounded-2xl">
-          <Search className="w-4 h-4 text-brand-gray-300" />
-          <input 
-            type="text" 
-            placeholder="Filter by title, ID or status..." 
-            className="bg-transparent border-none outline-none text-sm w-full placeholder:text-brand-gray-300"
-          />
-        </div>
-      </div>
-
-      <div className="space-y-4">
-        {investigations.map((inv) => (
-          <div key={inv.id} className="glass-panel p-6 flex items-center gap-8 group hover:border-white/20 transition-all cursor-none">
-            <div className="w-16 h-16 rounded-2xl bg-white/5 flex flex-col items-center justify-center border border-white/5 group-hover:bg-white/10 transition-colors">
-              <ShieldAlert className={cn(
-                "w-6 h-6 mb-1",
-                inv.priority === 'HIGH' ? "text-red-500" : inv.priority === 'MEDIUM' ? "text-yellow-500" : "text-brand-gray-200"
-              )} />
-              <span className="text-[8px] font-bold uppercase text-brand-gray-300">{inv.priority}</span>
-            </div>
-
-            <div className="flex-1">
-              <div className="flex items-center gap-3 mb-2">
-                <span className="text-[10px] font-mono text-brand-gray-300">{inv.id}</span>
-                <div className="w-1 h-1 rounded-full bg-brand-gray-300 opacity-30" />
-                <span className={cn(
-                  "text-[9px] font-bold px-2 py-0.5 rounded-full border",
-                  inv.status === 'ACTIVE' ? "border-emerald-500/30 text-emerald-500 bg-emerald-500/5" : "border-brand-gray-300/30 text-brand-gray-300"
-                )}>
-                  {inv.status}
-                </span>
-              </div>
-              <h3 className="title-serif text-2xl group-hover:translate-x-1 transition-transform">{inv.title}</h3>
-            </div>
-
-            <div className="flex items-center gap-12 text-brand-gray-200">
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center gap-2">
-                  <User className="w-3 h-3 opacity-50" />
-                  <span className="text-[10px] uppercase tracking-wider">{inv.operator}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Clock className="w-3 h-3 opacity-50" />
-                  <span className="text-[10px] uppercase tracking-wider">{inv.updated}</span>
-                </div>
-              </div>
-
-              <div className="text-right">
-                <div className="text-xl font-medium">{inv.entities}</div>
-                <div className="text-[9px] uppercase tracking-widest text-brand-gray-300">Entities</div>
-              </div>
-
-              <div className="p-3 rounded-full bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity">
-                <ChevronRight className="w-5 h-5" />
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+    <Suspense fallback={<Skeleton className="h-64" />}>
+      <BoardsContent />
+    </Suspense>
   );
 }

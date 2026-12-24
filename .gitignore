@@ -25,6 +25,9 @@ pnpm-debug.log*
 # prisma
 apps/api/prisma/migrations/dev.db*
 
+# uploaded evidence (local disk storage — see EVIDENCE_STORAGE_DIR)
+apps/api/storage/
+
 # docker
 docker/data
 .volumes
@@ -35,3 +38,6 @@ docker/data
 .idea/
 *.tsbuildinfo
 package-lock.json
+
+# Runtime UI-saved OSINT provider API keys
+.osint-provider-keys.json

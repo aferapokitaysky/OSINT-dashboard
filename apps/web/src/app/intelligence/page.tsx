@@ -1,107 +1,199 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Search, Shield, Globe, Mail, Hash, User, Wallet, Activity, Zap, Info } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { FormEvent, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { ArrowRight, CheckCircle2, CircleAlert, Radar, Sparkles } from 'lucide-react';
+import { api, detectEntityKind, EntityKind } from '@/lib/api';
+import { useEnrichmentUpdates } from '@/lib/realtime';
+import { Badge, Button, EmptyState, GlassSelect, QueryError, Skeleton } from '@/components/ui/primitives';
 
-const entityTypes = [
-  { id: 'ip', label: 'IP Address', icon: Globe, placeholder: '8.8.8.8' },
-  { id: 'domain', label: 'Domain', icon: Zap, placeholder: 'google.com' },
-  { id: 'email', label: 'Email', icon: Mail, placeholder: 'target@example.com' },
-  { id: 'hash', label: 'Hash', icon: Hash, placeholder: 'sha256...' },
-  { id: 'username', label: 'Username', icon: User, placeholder: 'handle_name' },
-  { id: 'crypto', label: 'Crypto Wallet', icon: Wallet, placeholder: '0x...' },
-];
+const kinds: EntityKind[] = ['IP', 'DOMAIN', 'URL', 'EMAIL', 'HASH', 'USERNAME', 'PHONE', 'CRYPTO_WALLET', 'ASN', 'PERSON', 'COMPANY', 'SOCIAL_PROFILE'];
 
 export default function IntelligencePage() {
-  const [selectedType, setSelectedType] = useState('ip');
-  const [query, setQuery] = useState('');
+  const [value, setValue] = useState('');
+  const [manualKind, setManualKind] = useState<EntityKind | ''>('');
+  const [investigationId, setInvestigationId] = useState('');
+  const [job, setJob] = useState<{ id: string; entityId: string } | null>(null);
+
+  const cases = useQuery({ queryKey: ['investigations'], queryFn: () => api.investigations() });
+  const providers = useQuery({ queryKey: ['providers'], queryFn: api.providers });
+  const kind = manualKind || detectEntityKind(value);
+  const live = useEnrichmentUpdates(job?.entityId);
+
+  const supportedProviders = useMemo(
+    () => providers.data?.filter((provider) => kind && provider.supports.includes(kind)) ?? [],
+    [providers.data, kind],
+  );
+
+  const run = useMutation({
+    mutationFn: async () => {
+      if (!investigationId || !kind) throw new Error('Выберите доску и тип сущности.');
+      const entity = await api.addEntity(investigationId, { value: value.trim(), kind });
+      const enrichment = await api.enrich(entity.entity.id);
+      return { id: enrichment.jobId, entityId: entity.entity.id };
+    },
+    onSuccess: setJob,
+  });
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    run.mutate();
+  }
+
+  const caseItems = cases.data?.items ?? [];
+  const caseOptions = caseItems.map((c) => ({
+    value: c.id,
+    label: c.title,
+    hint: `${c.counts.entities} сущн. · ${c.status}`,
+  }));
 
   return (
-    <div className="max-w-6xl mx-auto pt-12 animate-fade-up">
-      {/* Header Area */}
-      <div className="text-center mb-16">
-        <div className="inline-flex items-center gap-2 px-4 py-2 glass-panel border-white/10 rounded-full mb-6">
-          <Shield className="w-4 h-4 text-brand-gray-200" />
-          <span className="text-[10px] uppercase tracking-widest text-brand-gray-200">Enrichment Pipeline v2.4</span>
-        </div>
-        <h1 className="title-serif text-6xl mb-4">Entity Intelligence</h1>
-        <p className="text-brand-gray-300 max-w-xl mx-auto">
-          Deep enrichment across 15+ providers. Enter any entity below to start real-time intelligence gathering.
+    <div className="mx-auto max-w-6xl animate-fade-up space-y-6 pb-12">
+      <section className="border-b border-white/[0.08] pb-6">
+        <p className="eyebrow">OSINT-поиск / сбор данных</p>
+        <h1 className="mt-1.5 text-3xl font-semibold tracking-tight text-white">Проверка индикатора</h1>
+        <p className="mt-1.5 max-w-2xl text-xs leading-5 text-zinc-400">
+          Введите IP, домен, email, URL, хэш или никнейм — индикатор автоматически добавится на выбранную доску и пройдёт проверку по доступным провайдерам.
         </p>
-      </div>
+      </section>
 
-      {/* Search Console */}
-      <div className="glass-panel p-2 mb-12">
-        <div className="flex flex-col md:flex-row gap-2">
-          {/* Type Selector */}
-          <div className="flex flex-wrap md:flex-nowrap gap-1 p-1 bg-white/5 rounded-[22px]">
-            {entityTypes.map((type) => (
+      <form onSubmit={submit} className="grid gap-4 lg:grid-cols-[1.5fr_.85fr]">
+        <section className="glass-panel p-5">
+          <label className="field-label">Индикатор</label>
+          <input
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setJob(null);
+            }}
+            className="mt-2.5 w-full border-b border-white/[0.12] bg-transparent pb-3 font-mono text-lg text-white outline-none placeholder:text-zinc-600 focus:border-[#6c8cd5]"
+            placeholder="92.119.112.22, example.com, user@mail.com…"
+            autoFocus
+          />
+          <div className="mt-4 flex flex-wrap gap-1.5">
+            {kinds.map((item) => (
               <button
-                key={type.id}
-                onClick={() => setSelectedType(type.id)}
-                className={cn(
-                  "flex items-center gap-2 px-4 py-2.5 rounded-2xl transition-all duration-300 group",
-                  selectedType === type.id 
-                    ? "bg-white text-black shadow-lg" 
-                    : "text-brand-gray-200 hover:bg-white/5 hover:text-white"
-                )}
+                type="button"
+                key={item}
+                onClick={() => setManualKind(manualKind === item ? '' : item)}
+                className={`rounded-md border px-2.5 py-1 font-mono text-[10px] font-medium transition ${
+                  kind === item
+                    ? 'border-white/20 bg-[#27272c] text-white'
+                    : 'border-white/[0.07] bg-[#141416] text-zinc-400 hover:border-white/15 hover:text-zinc-200'
+                }`}
               >
-                <type.icon className={cn("w-3.5 h-3.5", selectedType === type.id ? "text-black" : "text-brand-gray-300 group-hover:text-white")} />
-                <span className="text-[10px] uppercase tracking-wider font-bold">{type.label}</span>
+                {item}
               </button>
             ))}
           </div>
+          {value && (
+            <p className="mt-4 text-xs text-zinc-400">
+              Определённый тип: <b className="font-mono text-zinc-100">{kind ?? 'Не распознан — выберите вручную'}</b>
+            </p>
+          )}
+        </section>
 
-          {/* Input Area */}
-          <div className="flex-1 relative group">
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Enter ${entityTypes.find(t => t.id === selectedType)?.label}...`}
-              className="w-full h-full bg-white/5 border border-white/5 rounded-[22px] px-6 py-4 text-sm font-mono placeholder:text-brand-gray-300 focus:outline-none focus:border-white/20 transition-all"
+        <section className="glass-panel flex flex-col justify-between p-5">
+          <div>
+            <label className="field-label">Доска расследования</label>
+            <GlassSelect
+              value={investigationId}
+              onChange={setInvestigationId}
+              options={caseOptions}
+              placeholder="Выберите доску…"
+              className="mt-2.5"
             />
-            <button className="absolute right-2 top-2 bottom-2 px-6 bg-white text-black rounded-[18px] flex items-center gap-2 hover:opacity-90 transition-all group active:scale-95">
-              <Search className="w-4 h-4" />
-              <span className="text-[10px] uppercase tracking-[0.2em] font-bold">Investigate</span>
-            </button>
+            <p className="mt-2.5 text-[11px] leading-5 text-zinc-500">
+              Результат автоматически появится карточкой на выбранной доске.
+            </p>
           </div>
-        </div>
-      </div>
+          <Button type="submit" className="mt-5 w-full" loading={run.isPending} disabled={!value.trim() || !kind || !investigationId}>
+            Запустить проверку <ArrowRight className="h-3.5 w-3.5" />
+          </Button>
+        </section>
+      </form>
 
-      {/* Info Cards */}
-      <div className="grid md:grid-cols-3 gap-6">
-        <div className="glass-panel p-8 group hover:border-white/20 transition-all">
-          <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-            <Activity className="w-6 h-6 text-brand-gray-200" />
-          </div>
-          <h3 className="title-serif text-xl mb-3">Live Enrichment</h3>
-          <p className="text-xs text-brand-gray-300 leading-relaxed">
-            Every query triggers a background worker pipeline that hits Shodan, VirusTotal, AbuseIPDB and other providers in parallel.
-          </p>
-        </div>
+      {cases.isError && <QueryError error={cases.error} />}
+      {!cases.isLoading && caseItems.length === 0 && (
+        <EmptyState
+          title="Сначала создайте доску"
+          description="Все проверки и карточки результатов сохраняются внутри доски расследования."
+          action={
+            <Link href="/investigations">
+              <Button>Открыть доски</Button>
+            </Link>
+          }
+        />
+      )}
 
-        <div className="glass-panel p-8 group hover:border-white/20 transition-all">
-          <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-            <Zap className="w-6 h-6 text-brand-gray-200" />
-          </div>
-          <h3 className="title-serif text-xl mb-3">Graph Correlation</h3>
-          <p className="text-xs text-brand-gray-300 leading-relaxed">
-            Entities are automatically linked. Discovering an IP might reveal its related domains, subnets, and registrar info instantly.
-          </p>
-        </div>
+      {run.isError && <QueryError error={run.error} />}
 
-        <div className="glass-panel p-8 group hover:border-white/20 transition-all">
-          <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-            <Info className="w-6 h-6 text-brand-gray-200" />
+      {job && (
+        <section aria-live="polite" className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+              <div>
+                <p className="text-sm font-medium text-white">Обогащение запущено</p>
+                <p className="mt-0.5 text-xs text-emerald-200/75">
+                  Задача #{job.id} · {live.connected ? 'live-канал подключён' : live.reconnectAttempt ? `переподключение (${live.reconnectAttempt}/5)…` : 'подключение к live-каналу…'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link href={`/investigations/${investigationId}`}>
+                <Button variant="secondary">Открыть доску</Button>
+              </Link>
+              <Link href={`/entities/${job.entityId}`}>
+                <Button>Открыть досье</Button>
+              </Link>
+            </div>
           </div>
-          <h3 className="title-serif text-xl mb-3">Audit-Ready</h3>
-          <p className="text-xs text-brand-gray-300 leading-relaxed">
-            Every search is logged in the permanent audit trail with the operator's ID, ensuring chain of custody for all gathered data.
+          {live.updates.length > 0 && (
+            <div className="mt-4 divide-y divide-white/10 border-t border-white/10 pt-2">
+              {live.updates.slice(-5).reverse().map((update, index) => (
+                <div className="flex items-center justify-between gap-4 py-1.5 text-xs text-zinc-200" key={`${update.provider || 'job'}-${index}`}>
+                  <span>{update.provider ? `${update.provider} — ${update.status || 'завершено'}` : update.status === 'completed' ? 'Проверка завершена' : 'Выполняется проверка'}</span>
+                  <span className="font-mono text-[11px] text-zinc-400">
+                    {update.completed !== undefined && update.total !== undefined ? `${update.completed}/${update.total}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="grid gap-4 md:grid-cols-3">
+        <article className="wb-card rounded-2xl p-5">
+          <Radar className="h-4 w-4 text-zinc-400" />
+          <h2 className="mt-4 text-sm font-semibold text-white">Прозрачность источников</h2>
+          <p className="mt-1.5 text-xs leading-5 text-zinc-400">
+            Каждый результат привязан к провайдеру, времени опроса и статусу ответа.
           </p>
-        </div>
-      </div>
+        </article>
+        <article className="wb-card rounded-2xl p-5">
+          <CircleAlert className="h-4 w-4 text-zinc-400" />
+          <h2 className="mt-4 text-sm font-semibold text-white">Контроль лимитов</h2>
+          <p className="mt-1.5 text-xs leading-5 text-zinc-400">
+            Ошибки и лимиты провайдеров отображаются явно без ложного «чисто».
+          </p>
+        </article>
+        <article className="wb-card rounded-2xl p-5">
+          <Sparkles className="h-4 w-4 text-zinc-400" />
+          <h2 className="mt-4 text-sm font-semibold text-white">Совместимые провайдеры</h2>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {providers.isLoading ? (
+              <Skeleton className="h-6 w-28" />
+            ) : supportedProviders.length ? (
+              supportedProviders.map((x) => <Badge key={x.name} value={x.displayName} />)
+            ) : (
+              <span className="text-xs text-zinc-500">Введите индикатор, чтобы увидеть провайдеры.</span>
+            )}
+          </div>
+        </article>
+      </section>
     </div>
   );
 }

@@ -1,112 +1,24 @@
-# OSINT Platform
+<p align="center">
+  <img src="docs/assets/banner-0xdash.jpg" alt="0xDash — OSINT Workspace" width="100%" />
+</p>
 
-Modular OSINT investigation platform — entity search across free/public-source providers, an investigation workspace, graph relations, and audit logging.
+# 0xDash
 
-**[🇬🇧 English](#english) · [🇷🇺 Русский](#русский)**
+**0xDash** — модульная платформа и бесконечная интерактивная доска для OSINT-расследований с **21 бесплатным OSINT-провайдером (без API-ключей)**, графом связей (2D и 3D), 2D/3D гео-картами, анализом EXIF/PDF/Office метаданных, кросс-кейс корреляциями и экспортом в Markdown / PDF / STIX 2.1.
+
+**[🇷🇺 Русский](#русский) · [🇬🇧 English](#english)**
 
 ---
 
-<a id="english"></a>
-## 🇬🇧 English
+## Документация (`docs/`)
 
-> [!IMPORTANT]
-> **Scope: public/free sources only.** No integrations with stolen credential dumps, leaked-data resellers, or anonymous lookup bots. Telegram = public channels only.
-
-### Stack
-
-| Layer | Tech |
+| Раздел | Описание |
 |---|---|
-| Web | Next.js 14 (App Router) · TypeScript · Tailwind · shadcn/ui · React Query · Cytoscape · Recharts |
-| API | NestJS · TypeScript · Prisma · Zod · Pino · Swagger · Passport JWT · Socket.IO · BullMQ |
-| Data | PostgreSQL 16 · Redis 7 · OpenSearch 2 |
-| Infra | Docker Compose · nginx · GitHub Actions |
-
-### Layout
-
-```
-osint/
-├── apps/
-│   ├── api/          # NestJS API + Prisma + providers + queues
-│   └── web/          # Next.js 14 dashboard
-├── packages/
-│   ├── types/        # Shared TS types between web & api
-│   └── plugin-sdk/   # BaseProvider, retry, rate-limit, circuit-breaker
-├── nginx/            # Reverse proxy config
-├── docker-compose.yml
-└── .env.example
-```
-
-### Quickstart (local dev)
-
-Requires: Node ≥ 20.11, pnpm ≥ 9, Docker.
-
-```bash
-# 1. Install deps
-pnpm install
-
-# 2. Provision env
-cp .env.example .env
-# Edit .env — at minimum set DATABASE_URL to localhost, add real JWT secrets:
-# JWT_ACCESS_SECRET=$(openssl rand -base64 48)
-# JWT_REFRESH_SECRET=$(openssl rand -base64 48)
-
-# 3. Bring up data services
-docker compose up -d postgres redis opensearch
-
-# 4. Apply schema
-pnpm api:generate
-pnpm api:migrate
-
-# 5. Run apps
-pnpm dev
-# api:  http://localhost:4000
-# web:  http://localhost:3000
-# docs: http://localhost:4000/docs
-```
-
-### Full stack via Docker
-
-```bash
-cp .env.example .env
-docker compose up -d --build
-# nginx fronts everything on http://localhost:8080
-```
-
-### Provider API keys
-
-All providers are free-tier. Leave the key blank in `.env` to disable a provider.
-
-| Provider | Env var | Free tier | Sign up |
-|---|---|---|---|
-| Shodan | `SHODAN_API_KEY` | 100/mo (member) | shodan.io |
-| VirusTotal | `VIRUSTOTAL_API_KEY` | 500/day | virustotal.com |
-| AbuseIPDB | `ABUSEIPDB_API_KEY` | 1000/day | abuseipdb.com |
-| HaveIBeenPwned | `HIBP_API_KEY` | $3.50/mo for arbitrary email lookup; free for own email + breach catalog | haveibeenpwned.com |
-| WHOIS | — | unlimited (RDAP) | — |
-| DNS lookup | — | unlimited (A/AAAA/MX/TXT/NS resolution) | — |
-
-`.env.example` also reserves keys for a few additional providers (`HUNTER_API_KEY`, `INTELX_API_KEY`, `URLSCAN_API_KEY`, `SECURITYTRAILS_API_KEY`, `GREYNOISE_API_KEY`) — these are placeholders for future plugin-sdk integrations and aren't wired to a provider yet.
-
-### Architecture notes
-
-- **Plugin SDK** — every provider implements `BaseProvider`. Built-in retry with exponential backoff, per-provider token-bucket rate limit, and circuit breaker. Adding a provider = drop a file in `apps/api/src/modules/providers/integrations/` and register it in `provider.registry.ts`.
-- **Enrichment pipeline** — `EntityEnrichmentRequested` → BullMQ job fans out to all matching providers in parallel → `ProviderResult` rows persisted, with `Finding` and `EntityRelation` records derived from each provider's risk signals → WS push to subscribed clients via the events gateway.
-- **RBAC** — three roles (`ADMIN`, `ANALYST`, `VIEWER`) enforced via `@Roles()` decorator + `RolesGuard`. Per-resource ownership (e.g. investigation `ownerId`) checked in services.
-- **Audit log** — the `ActivityLog` model records actor, action, target, and metadata for state-changing requests; currently wired for enrichment requests, with broader controller/service coverage planned.
-- **2FA** — TOTP verification is enforced at login when enabled on a user record (`auth.service.ts`); a self-serve enroll/QR flow and backup codes are a phase-2 item.
-- **Watchlists & alerts** — `Watchlist` and `Alert` are modeled in the Prisma schema and surfaced in the dashboard UI, but the matching engine that turns findings into alerts isn't wired yet (see Phase 2).
-
-### Phase 2 (not in foundation)
-
-Watchlist/alert matching engine, OpenSearch-backed full-text search indexing, file analysis (EXIF/YARA/IOC), MITRE ATT&CK mapping, IOC feed correlation, CLI tool, webhooks, OCR/screenshot service, AI summarization, full Prometheus/Grafana stack, TOTP enrollment UI + backup codes.
-
-### Security
-
-- Helmet, CORS allowlist.
-- bcrypt for password hashing (12 rounds default).
-- JWT access (15 min) + refresh (30 days, rotated on use), session table for revocation.
-- All input validated via Zod DTOs (`ZodValidationPipe`).
-- Provider API keys never leave the API server — frontend cannot see them.
+| [Архитектура системы](docs/architecture.md) | Монорепозиторий, стек технологий, контейнеры Docker, схемы потоков данных |
+| [Каталог OSINT-провайдеров](docs/providers.md) | Все 24 провайдера (21 бесплатный + 3 с API-ключами) и написание своих плагинов |
+| [Руководство по доске 0xDash](docs/whiteboard.md) | Управление холстом, связи, кластеры, 2D/3D карты, Pivot, граф-аналитика, экспорт |
+| [Справочник REST API](docs/api-reference.md) | Все эндпоинты NestJS (`auth`, `investigations`, `entities`, `providers`, `evidence`, `activity`) |
+| [Безопасность и тестирование](docs/security-and-testing.md) | JWT/2FA/RBAC, SSRF-защита, защита от zip-бомб, запуск юнит- и E2E-тестов |
 
 ---
 
@@ -114,102 +26,75 @@ Watchlist/alert matching engine, OpenSearch-backed full-text search indexing, fi
 ## 🇷🇺 Русский
 
 > [!IMPORTANT]
-> **Область применения: только публичные/бесплатные источники.** Никаких интеграций с базами утечек учётных данных, площадками по продаже слитых данных или анонимными lookup-ботами. Telegram — только публичные каналы.
+> **Принцип работы: только публичные и бесплатные источники.** В 0xDash нет интеграций со слитыми базами паролей, платными пробив-ботами или закрытыми дампами. Все проверки запускаются **строго вручную по кнопке** — никаких скрытых автозапусков.
 
-Модульная OSINT-платформа для расследований — поиск сущностей по бесплатным/публичным источникам, рабочее пространство расследования, граф связей и журнал аудита.
+### Ключевые возможности
+- **Бесконечная OSINT-доска**: карточки сущностей, заметки, свободное рисование, выделение рамкой (ЛКМ), групповое перетаскивание, вытягивание стрелок от 4 ручек с созданием новых связанных карточек на отпускании, Undo/Redo, мини-карта, палитра команд (`Ctrl+K`), кнопка **«Привести в порядок»** (последовательное выравнивание всех блоков).
+- **21 бесплатный OSINT-провайдер без ключей**: DNS, WHOIS, RDAP, Shodan InternetDB, GeoIP/ASN, открытые порты (TCP/Nmap), VPN/Proxy/Tor/Hosting, DNSBL блеклисты, SSL/TLS-инспектор, BGP/ASN (RIPEstat), HTTP/Security Headers, скриншот сайта + Tech Stack & Reverse Analytics трекеры (`GA`/`GTM`/`Yandex Metrika`/`AdSense`/`FB Pixel`), `crt.sh`, Wayback Machine, `robots.txt`/`security.txt`/OIDC, Email Intel (MX/SPF/DMARC/Gravatar), Username OSINT, GitHub Commit Email Finder, Crypto Blockchain Explorer (**BTC / ETH / TRON / Solana** + граф контрагентов), Phone Intel (E.164), Threat Intel (`urlscan.io` + `URLhaus`).
+- **Гео-аналитика и 2D/3D карты**: тёмные карточки карт с переключением `2D | 3D`, авто-спавн карты из GeoIP и EXIF GPS + **Общая гео-карта расследования** со всеми точками доски, маршрутами и калькулятором расстояния (Haversine) и времени перелёта/переезда.
+- **Файловый OSINT и медиа**: drag-and-drop JPEG/PNG/PDF/DOCX/XLSX/PPTX прямо на доску → SHA-256/MD5, EXIF (камера, софт, даты, GPS → авто-карта), PDF/Office метаданные и **Reverse Image Search Launchpad** (Google Lens, Yandex Images, TinEye, Bing Visual).
+- **Аналитика и экспорт**: кросс-кейс корреляции (`+N кейс`), Pivot Playbooks, поиск кратчайшего пути (BFS), подсветка хабов центральности, 3D-граф связей, снимки версий доски, массовый IOC Extractor, экспорт в **Markdown (`.md`)**, **PDF (`.html`)**, **STIX 2.1 (`.json`)**, **SVG** и **JSON**.
+- **Организация и профиль**: папки и избранное в сайдбаре, переименование/удаление досок, настройки профиля, активные сессии, 2FA/TOTP и seed-фраза восстановления.
 
-### Стек технологий
+### Быстрый запуск через Docker
 
-| Слой | Технологии |
-|---|---|
-| Web | Next.js 14 (App Router) · TypeScript · Tailwind · shadcn/ui · React Query · Cytoscape · Recharts |
-| API | NestJS · TypeScript · Prisma · Zod · Pino · Swagger · Passport JWT · Socket.IO · BullMQ |
-| Данные | PostgreSQL 16 · Redis 7 · OpenSearch 2 |
-| Инфраструктура | Docker Compose · nginx · GitHub Actions |
-
-### Структура репозитория
-
-```
-osint/
-├── apps/
-│   ├── api/          # NestJS API + Prisma + провайдеры + очереди
-│   └── web/          # Next.js 14 дашборд
-├── packages/
-│   ├── types/        # Общие TS-типы между web и api
-│   └── plugin-sdk/   # BaseProvider, retry, rate-limit, circuit-breaker
-├── nginx/            # Конфигурация reverse-proxy
-├── docker-compose.yml
-└── .env.example
-```
-
-### Быстрый старт (локальная разработка)
-
-Требуется: Node ≥ 20.11, pnpm ≥ 9, Docker.
+Требуется: **Docker Desktop** (или Docker Engine + Compose).
 
 ```bash
-# 1. Установка зависимостей
-pnpm install
-
-# 2. Настройка окружения
+# 1. Создать .env из шаблона
 cp .env.example .env
-# Отредактируйте .env — как минимум укажите DATABASE_URL для localhost и реальные JWT-секреты:
-# JWT_ACCESS_SECRET=$(openssl rand -base64 48)
-# JWT_REFRESH_SECRET=$(openssl rand -base64 48)
+# Отредактируйте .env (задайте JWT_ACCESS_SECRET и JWT_REFRESH_SECRET;
+# при конфликте портов укажите POSTGRES_PORT=5433, REDIS_PORT=6380, NGINX_PORT=8081)
 
-# 3. Поднять сервисы данных
-docker compose up -d postgres redis opensearch
-
-# 4. Применить схему БД
-pnpm api:generate
-pnpm api:migrate
-
-# 5. Запустить приложения
-pnpm dev
-# api:  http://localhost:4000
-# web:  http://localhost:3000
-# docs: http://localhost:4000/docs
+# 2. Собрать и поднять весь стек
+docker compose up -d --build
 ```
 
-### Полный стек через Docker
+После запуска:
+- **Веб-интерфейс 0xDash (Nginx)**: `http://localhost:8080` (или `http://localhost:${NGINX_PORT}`)
+- **Next.js напрямую**: `http://localhost:3000`
+- **NestJS API**: `http://localhost:4000/api/v1/health`
+- **Swagger документация**: `http://localhost:8080/api/docs`
+
+### Аккаунт по умолчанию (создаётся автоматически при первом старте)
+- **Email**: `admin@osint.local`
+- **Пароль**: `Admin123!osint`
+*(Настраивается через `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` в `.env`; для продакшена установите `SEED_ADMIN_ENABLED=false`.)*
+
+### Автотесты
+
+```bash
+# Юнит-тесты (23 теста: геометрия, аналитика, EXIF/PDF/Office, экспорт STIX/MD/HTML)
+node --experimental-strip-types --test \
+  apps/api/src/modules/evidence/file-metadata.util.test.mjs \
+  apps/web/src/components/whiteboard/whiteboard-geometry.test.mjs \
+  apps/web/src/components/whiteboard/whiteboard-export.test.mjs
+
+# Сквозные E2E-тесты против работающего Docker-стека (11 сценариев)
+node scripts/e2e-test.mjs
+```
+
+---
+
+<a id="english"></a>
+## 🇬🇧 English
+
+**0xDash** is a modular OSINT investigation platform and infinite interactive whiteboard featuring **21 free zero-API-key OSINT providers**, 2D/3D graph visualization, 2D/3D dark geo maps, EXIF/PDF/Office file intelligence, cross-case correlation, and Markdown / PDF / STIX 2.1 reporting.
+
+### Stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend (`apps/web`)** | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, TanStack Query, Lucide |
+| **Backend (`apps/api`)** | NestJS, TypeScript, Prisma ORM, BullMQ, Zod, Passport JWT, Swagger |
+| **Shared (`packages/*`)** | `@osint/types` (shared DTOs & schemas), `@osint/plugin-sdk` (`BaseProvider`, rate-limit, retry) |
+| **Infrastructure** | PostgreSQL 16, Redis 7, OpenSearch 2, Nginx, Docker Compose |
+
+### Quickstart (Docker)
 
 ```bash
 cp .env.example .env
 docker compose up -d --build
-# nginx проксирует всё на http://localhost:8080
 ```
 
-### API-ключи провайдеров
-
-Все провайдеры — с бесплатным тарифом. Оставьте ключ пустым в `.env`, чтобы отключить провайдера.
-
-| Провайдер | Переменная окружения | Бесплатный тариф | Регистрация |
-|---|---|---|---|
-| Shodan | `SHODAN_API_KEY` | 100/мес (member) | shodan.io |
-| VirusTotal | `VIRUSTOTAL_API_KEY` | 500/день | virustotal.com |
-| AbuseIPDB | `ABUSEIPDB_API_KEY` | 1000/день | abuseipdb.com |
-| HaveIBeenPwned | `HIBP_API_KEY` | $3.50/мес за произвольный email-поиск; бесплатно для своего email + каталога утечек | haveibeenpwned.com |
-| WHOIS | — | без ограничений (RDAP) | — |
-| DNS lookup | — | без ограничений (резолвинг A/AAAA/MX/TXT/NS) | — |
-
-В `.env.example` также зарезервированы ключи для нескольких дополнительных провайдеров (`HUNTER_API_KEY`, `INTELX_API_KEY`, `URLSCAN_API_KEY`, `SECURITYTRAILS_API_KEY`, `GREYNOISE_API_KEY`) — это заготовки под будущие интеграции через plugin-sdk, провайдер под них пока не подключён.
-
-### Заметки об архитектуре
-
-- **Plugin SDK** — каждый провайдер реализует `BaseProvider`. Встроены retry с экспоненциальной задержкой, token-bucket rate limit на провайдера и circuit breaker. Чтобы добавить провайдера, нужно положить файл в `apps/api/src/modules/providers/integrations/` и зарегистрировать его в `provider.registry.ts`.
-- **Пайплайн обогащения** — `EntityEnrichmentRequested` → задача BullMQ параллельно опрашивает все подходящие провайдеры → сохраняются записи `ProviderResult`, из риск-сигналов провайдеров формируются записи `Finding` и `EntityRelation` → пуш по WebSocket подписанным клиентам через events gateway.
-- **RBAC** — три роли (`ADMIN`, `ANALYST`, `VIEWER`), проверяются декоратором `@Roles()` и `RolesGuard`. Владение конкретным ресурсом (например, `ownerId` расследования) проверяется в сервисах.
-- **Журнал аудита** — модель `ActivityLog` фиксирует актора, действие, цель и метаданные для изменяющих состояние запросов; сейчас подключена для запросов на обогащение, более широкое покрытие контроллеров/сервисов запланировано.
-- **2FA** — проверка TOTP-кода выполняется при входе, если она включена на аккаунте (`auth.service.ts`); самостоятельный флоу подключения с QR-кодом и резервные коды — задача второй фазы.
-- **Списки наблюдения и алерты** — `Watchlist` и `Alert` описаны в Prisma-схеме и отображаются в UI дашборда, но движок сопоставления, превращающий находки в алерты, пока не реализован (см. «Фаза 2»).
-
-### Фаза 2 (вне текущего фундамента)
-
-Движок сопоставления watchlist/алертов, полнотекстовая индексация на базе OpenSearch, анализ файлов (EXIF/YARA/IOC), сопоставление с MITRE ATT&CK, корреляция IOC-фидов, CLI-инструмент, вебхуки, сервис OCR/скриншотов, AI-суммаризация, полноценный стек Prometheus/Grafana, UI для подключения TOTP и резервные коды.
-
-### Безопасность
-
-- Helmet, allowlist для CORS.
-- bcrypt для хеширования паролей (12 раундов по умолчанию).
-- JWT access-токен (15 мин) + refresh-токен (30 дней, ротация при использовании), таблица сессий для отзыва.
-- Все входные данные валидируются через Zod DTO (`ZodValidationPipe`).
-- API-ключи провайдеров никогда не покидают API-сервер — фронтенд их не видит.
+Open `http://localhost:8080` (or your configured `NGINX_PORT`). See [`docs/architecture.md`](docs/architecture.md), [`docs/providers.md`](docs/providers.md), [`docs/whiteboard.md`](docs/whiteboard.md), [`docs/api-reference.md`](docs/api-reference.md), and [`docs/security-and-testing.md`](docs/security-and-testing.md) for complete documentation.
