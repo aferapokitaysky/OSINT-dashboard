@@ -162,6 +162,13 @@ export function flattenEntries(data: unknown, prefix = '', depth = 0): Array<[st
   return [[prefix || 'value', String(data)]];
 }
 
+export const CARD_DIMS = {
+  entity: { w: 244, h: 72 },
+  result: { w: 320, h: 292 },
+  map: { w: 300, h: 218 },
+  note: { w: 256, h: 168 },
+} as const;
+
 export function computeAutoLayout(params: {
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -170,50 +177,14 @@ export function computeAutoLayout(params: {
   notes: BoardNote[];
   hiddenIds: string[];
 }): Record<string, { x: number; y: number }> {
-  const { nodes, edges, resultCards, allMaps, notes, hiddenIds } = params;
-  const nextPos: Record<string, { x: number; y: number }> = {};
-  const visibleNodes = nodes.filter((n) => !hiddenIds.includes(n.id));
-  const relatedIds = new Set(edges.map((e) => e.target));
-  const primaries = visibleNodes.filter((n) => (n.results?.length ?? 0) > 0 || !relatedIds.has(n.id));
-  const secondaries = visibleNodes.filter((n) => !primaries.some((p) => p.id === n.id));
-
-  let curY = 80;
-  for (const node of primaries) {
-    const nodeResults = resultCards.filter((r) => r.entityId === node.id);
-    const resCols = nodeResults.length >= 7 ? 3 : nodeResults.length >= 3 ? 2 : 1;
-    const resRows = Math.ceil(nodeResults.length / resCols);
-    const blockHeight = Math.max(110, resRows * 235);
-    nextPos[node.id] = { x: 80, y: curY + Math.min(120, Math.max(0, blockHeight / 2 - 36)) };
-
-    const mapStartX = 410 + resCols * 340 + 30;
-    let mapRow = 0;
-    nodeResults.forEach((r, idx) => {
-      const col = idx % resCols;
-      const row = Math.floor(idx / resCols);
-      nextPos[r.id] = { x: 410 + col * 340, y: curY + row * 235 };
-      const linkedMap = allMaps.find((m) => m.sourceNodeId === r.id);
-      if (linkedMap) {
-        nextPos[linkedMap.id] = { x: mapStartX, y: curY + mapRow * 240 };
-        mapRow += 1;
-      }
-    });
-    curY += Math.max(blockHeight, mapRow * 240) + 60;
-  }
-
-  secondaries.forEach((node, idx) => {
-    const parentEdge = edges.find((e) => e.target === node.id);
-    const parentPos = parentEdge ? nextPos[parentEdge.source] : undefined;
-    const baseX = parentPos ? parentPos.x + 1120 : 1120;
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    nextPos[node.id] = { x: baseX + col * 268, y: 80 + row * 96 };
+  return computeTidyLayout({
+    nodes: params.nodes,
+    edges: params.edges,
+    resultCards: params.resultCards,
+    allMaps: params.allMaps,
+    notes: params.notes,
+    hiddenIds: params.hiddenIds,
   });
-
-  notes.forEach((n, idx) => {
-    nextPos[n.id] = { x: 80 + (idx % 4) * 290, y: curY + Math.floor(idx / 4) * 200 };
-  });
-
-  return nextPos;
 }
 
 export function edgeExists(edges: GraphEdge[], source: string, target: string): boolean {
@@ -479,22 +450,24 @@ export function computeClusterLayout(
   const out: Record<string, { x: number; y: number }> = {};
   const placed = new Set<string>();
   let colX = 80;
+  const colStep = CARD_DIMS.result.w + 64;
+  const rowStep = CARD_DIMS.result.h + 40;
 
   for (const cl of clusters) {
     const members = cl.cardIds.filter((id) => nodeIds.includes(id) && !placed.has(id));
     if (members.length === 0) continue;
     members.forEach((id, idx) => {
-      out[id] = { x: colX, y: 100 + idx * 185 };
+      out[id] = { x: colX, y: 80 + idx * rowStep };
       placed.add(id);
     });
-    colX += 380;
+    colX += colStep;
   }
 
   const remaining = nodeIds.filter((id) => !placed.has(id));
   remaining.forEach((id, idx) => {
-    const col = Math.floor(idx / 6);
-    const row = idx % 6;
-    out[id] = { x: colX + col * 340, y: 100 + row * 165 };
+    const col = Math.floor(idx / 4);
+    const row = idx % 4;
+    out[id] = { x: colX + col * colStep, y: 80 + row * rowStep };
   });
 
   return out;
@@ -524,9 +497,10 @@ export function estimateTravelTimes(km: number): { flightHours: number; driveHou
 
 /**
  * Clean, recursive left-to-right tree/mindmap "Привести в порядок" (Tidy) layout:
- * Every entity (both roots AND discovered child entities like Domain -> IP -> GeoIP + Map)
- * recursively places its own OSINT result cards directly to its right, its map cards beside them,
- * and its discovered child entities in neat vertical sub-branches with zero overlaps or long crossing edges.
+ * Uses exact rendered card heights (CARD_DIMS) and generous breathing room so cards
+ * NEVER overlap. Stacks 1..4 results cleanly vertically ("друг над другом"), wraps to
+ * 2-3 columns for larger result sets, vertically centers each parent entity against its
+ * results, and places maps & discovered child entities cleanly to the right.
  */
 export function computeTidyLayout(params: {
   nodes: Array<{ id: string; kind: string }>;
@@ -550,6 +524,15 @@ export function computeTidyLayout(params: {
   let roots = visibleNodes.filter((n) => (incomingCount.get(n.id) ?? 0) === 0);
   if (roots.length === 0) roots = visibleNodes;
 
+  const ENTITY_TO_RES_X = CARD_DIMS.entity.w + 116; // 360px
+  const RES_COL_STEP = CARD_DIMS.result.w + 52;     // 372px
+  const RES_ROW_STEP = CARD_DIMS.result.h + 40;     // 332px
+  const MAP_ROW_STEP = CARD_DIMS.map.h + 38;        // 256px
+  const MAP_COL_W = CARD_DIMS.map.w + 56;           // 356px
+  const CHILD_GAP_X = 96;
+  const CHILD_GAP_Y = 56;
+  const ROOT_GAP_Y = 96;
+
   const out: Record<string, { x: number; y: number }> = {};
   const placed = new Set<string>();
   const visitedTree = new Set<string>();
@@ -559,6 +542,8 @@ export function computeTidyLayout(params: {
     ownResults: Array<{ id: string; entityId: string }>;
     ownMaps: Array<{ id: string; sourceNodeId?: string }>;
     children: BranchInfo[];
+    resCols: number;
+    resRows: number;
     ownWidth: number;
     ownHeight: number;
     totalHeight: number;
@@ -580,47 +565,63 @@ export function computeTidyLayout(params: {
         : [];
     const children = childIds.map((cid) => buildBranch(cid, depth + 1));
 
-    const resCols = ownResults.length >= 5 ? 2 : ownResults.length > 0 ? 1 : 0;
+    // Stack 1..4 results cleanly vertically in 1 column; 5..8 in 2 columns; 9+ in 3 columns
+    const resCols = ownResults.length >= 9 ? 3 : ownResults.length >= 5 ? 2 : ownResults.length > 0 ? 1 : 0;
     const resRows = resCols > 0 ? Math.ceil(ownResults.length / resCols) : 0;
-    const resultsW = resCols > 0 ? resCols * 342 : 0;
-    const mapsW = ownMaps.length > 0 ? 324 : 0;
-    const ownWidth = 286 + resultsW + mapsW;
-    const ownHeight = Math.max(88, resRows * 234, ownMaps.length * 204);
+    const resultsW = resCols > 0 ? resCols * RES_COL_STEP : 0;
+    const mapsW = ownMaps.length > 0 ? MAP_COL_W : 0;
+    const ownWidth =
+      ownResults.length > 0 || ownMaps.length > 0
+        ? ENTITY_TO_RES_X + resultsW + mapsW
+        : CARD_DIMS.entity.w + CHILD_GAP_X;
+
+    const resultsH = resRows > 0 ? resRows * CARD_DIMS.result.h + (resRows - 1) * 40 : 0;
+    const mapsH = ownMaps.length > 0 ? ownMaps.length * CARD_DIMS.map.h + (ownMaps.length - 1) * 38 : 0;
+    const ownHeight = Math.max(CARD_DIMS.entity.h + 16, resultsH, mapsH);
+
     const childrenHeight =
       children.length > 0
-        ? children.reduce((sum, c) => sum + c.totalHeight, 0) + (children.length - 1) * 32
+        ? children.reduce((sum, c) => sum + c.totalHeight, 0) + (children.length - 1) * CHILD_GAP_Y
         : 0;
     const totalHeight = Math.max(ownHeight, childrenHeight);
 
-    return { id: nodeId, ownResults, ownMaps, children, ownWidth, ownHeight, totalHeight };
+    return { id: nodeId, ownResults, ownMaps, children, resCols, resRows, ownWidth, ownHeight, totalHeight };
   };
 
   const placeBranch = (b: BranchInfo, startX: number, startY: number) => {
-    // Center entity vertically relative to its own block
-    out[b.id] = { x: startX, y: Math.round(startY + Math.min(72, Math.max(0, (b.ownHeight - 64) / 2))) };
+    // Vertically center the entity card against its results/children block (just like Screenshot 2)
+    out[b.id] = {
+      x: Math.round(startX),
+      y: Math.round(startY + Math.max(0, (b.ownHeight - CARD_DIMS.entity.h) / 2)),
+    };
     placed.add(b.id);
 
-    const resStartX = startX + 286;
-    const resCols = b.ownResults.length >= 5 ? 2 : b.ownResults.length > 0 ? 1 : 0;
+    const resStartX = startX + ENTITY_TO_RES_X;
+    // Column-major placement so results fill top-to-bottom cleanly ("друг над другом")
     b.ownResults.forEach((r, idx) => {
+      const col = Math.floor(idx / Math.max(1, b.resRows));
+      const row = idx % Math.max(1, b.resRows);
       out[r.id] = {
-        x: resStartX + (idx % resCols) * 342,
-        y: startY + Math.floor(idx / resCols) * 234,
+        x: Math.round(resStartX + col * RES_COL_STEP),
+        y: Math.round(startY + row * RES_ROW_STEP),
       };
       placed.add(r.id);
     });
 
-    const mapStartX = resStartX + (resCols > 0 ? resCols * 342 : 0);
+    const mapStartX = resStartX + (b.resCols > 0 ? b.resCols * RES_COL_STEP + 12 : 0);
     b.ownMaps.forEach((m, idx) => {
-      out[m.id] = { x: mapStartX, y: startY + idx * 204 };
+      out[m.id] = {
+        x: Math.round(mapStartX),
+        y: Math.round(startY + idx * MAP_ROW_STEP),
+      };
       placed.add(m.id);
     });
 
-    const childStartX = startX + b.ownWidth + (b.ownResults.length > 0 || b.ownMaps.length > 0 ? 36 : 0);
+    const childStartX = startX + b.ownWidth + (b.ownResults.length > 0 || b.ownMaps.length > 0 ? 48 : 0);
     let childY = startY;
     for (const child of b.children) {
       placeBranch(child, childStartX, childY);
-      childY += child.totalHeight + 32;
+      childY += child.totalHeight + CHILD_GAP_Y;
     }
   };
 
@@ -628,32 +629,32 @@ export function computeTidyLayout(params: {
   let cursorY = 80;
   for (const branch of rootBranches) {
     placeBranch(branch, 80, cursorY);
-    cursorY += branch.totalHeight + 64;
+    cursorY += branch.totalHeight + ROOT_GAP_Y;
   }
 
   // Place any remaining unplaced nodes cleanly in a row
   const remainingNodes = visibleNodes.filter((n) => !placed.has(n.id));
   remainingNodes.forEach((n, idx) => {
-    out[n.id] = { x: 80 + (idx % 4) * 290, y: cursorY + Math.floor(idx / 4) * 110 };
+    out[n.id] = { x: 80 + (idx % 4) * (CARD_DIMS.entity.w + 48), y: cursorY + Math.floor(idx / 4) * (CARD_DIMS.entity.h + 40) };
     placed.add(n.id);
   });
   if (remainingNodes.length > 0) {
-    cursorY += Math.ceil(remainingNodes.length / 4) * 110 + 48;
+    cursorY += Math.ceil(remainingNodes.length / 4) * (CARD_DIMS.entity.h + 40) + 56;
   }
 
-  // Place standalone maps & notes in neat horizontal grid below
+  // Place standalone maps & notes in neat horizontal grids below
   const remainingMaps = params.allMaps.filter((m) => !hidden.has(m.id) && !placed.has(m.id));
   remainingMaps.forEach((m, idx) => {
-    out[m.id] = { x: 80 + (idx % 3) * 340, y: cursorY + Math.floor(idx / 3) * 224 };
+    out[m.id] = { x: 80 + (idx % 3) * (CARD_DIMS.map.w + 48), y: cursorY + Math.floor(idx / 3) * MAP_ROW_STEP };
     placed.add(m.id);
   });
   if (remainingMaps.length > 0) {
-    cursorY += Math.ceil(remainingMaps.length / 3) * 224 + 48;
+    cursorY += Math.ceil(remainingMaps.length / 3) * MAP_ROW_STEP + 56;
   }
 
   const visibleNotes = params.notes.filter((n) => !hidden.has(n.id) && !placed.has(n.id));
   visibleNotes.forEach((n, idx) => {
-    out[n.id] = { x: 80 + (idx % 4) * 290, y: cursorY + Math.floor(idx / 4) * 186 };
+    out[n.id] = { x: 80 + (idx % 4) * (CARD_DIMS.note.w + 44), y: cursorY + Math.floor(idx / 4) * (CARD_DIMS.note.h + 40) };
     placed.add(n.id);
   });
 
@@ -667,40 +668,60 @@ export interface RectBox {
   h: number;
 }
 
-function boxesOverlap(a: RectBox, b: RectBox, gap: number): boolean {
+function boxesOverlap(a: RectBox, b: RectBox, gapX: number, gapY = gapX): boolean {
   return !(
-    a.x + a.w + gap <= b.x ||
-    b.x + b.w + gap <= a.x ||
-    a.y + a.h + gap <= b.y ||
-    b.y + b.h + gap <= a.y
+    a.x + a.w + gapX <= b.x ||
+    b.x + b.w + gapX <= a.x ||
+    a.y + a.h + gapY <= b.y ||
+    b.y + b.h + gapY <= a.y
   );
 }
 
 /**
- * Finds the nearest collision-free coordinate starting from `desired` in a compact
- * horizontal-first grid so newly generated cards never overlap existing ones
- * and never stack endlessly in a single vertical column.
+ * Finds the nearest collision-free coordinate starting from `desired`.
+ * Supports `direction: 'vertical'` (stack top-to-bottom first, wrapping to new columns every
+ * `maxPerLine` cards — ideal for OSINT result cards stacked "друг над другом") or `'horizontal'`.
  */
 export function findFreeSpot(
   desired: { x: number; y: number },
   w: number,
   h: number,
   occupied: RectBox[],
-  gap = 24,
-  cols = 3,
+  gap = 36,
+  maxPerLine = 4,
+  direction: 'vertical' | 'horizontal' = 'vertical',
 ): { x: number; y: number } {
-  const stepX = w + gap;
-  const stepY = h + gap;
-  for (let row = 0; row < 40; row++) {
-    for (let col = 0; col < cols; col++) {
-      const candidate: RectBox = {
-        x: Math.round(desired.x + col * stepX),
-        y: Math.round(desired.y + row * stepY),
-        w,
-        h,
-      };
-      if (!occupied.some((b) => boxesOverlap(candidate, b, gap))) {
-        return { x: candidate.x, y: candidate.y };
+  const gapX = Math.max(gap, 44);
+  const gapY = gap;
+  const stepX = w + gapX;
+  const stepY = h + gapY;
+
+  if (direction === 'vertical') {
+    for (let col = 0; col < 16; col++) {
+      for (let row = 0; row < maxPerLine; row++) {
+        const candidate: RectBox = {
+          x: Math.round(desired.x + col * stepX),
+          y: Math.round(desired.y + row * stepY),
+          w,
+          h,
+        };
+        if (!occupied.some((b) => boxesOverlap(candidate, b, gapX - 8, gapY - 4))) {
+          return { x: candidate.x, y: candidate.y };
+        }
+      }
+    }
+  } else {
+    for (let row = 0; row < 40; row++) {
+      for (let col = 0; col < maxPerLine; col++) {
+        const candidate: RectBox = {
+          x: Math.round(desired.x + col * stepX),
+          y: Math.round(desired.y + row * stepY),
+          w,
+          h,
+        };
+        if (!occupied.some((b) => boxesOverlap(candidate, b, gapX - 8, gapY - 4))) {
+          return { x: candidate.x, y: candidate.y };
+        }
       }
     }
   }
@@ -709,7 +730,8 @@ export function findFreeSpot(
 
 /**
  * Preserves all user-saved / tidied card positions while placing any newly arrived
- * entities, OSINT result cards, maps, and notes near their parent anchor with zero overlaps.
+ * entities, OSINT result cards (stacked cleanly vertically "друг над другом"), maps,
+ * and notes near their parent anchor with guaranteed zero overlaps.
  */
 export function resolvePositionsWithoutOverlap(params: {
   savedPositions: Record<string, { x: number; y: number }>;
@@ -738,62 +760,79 @@ export function resolvePositionsWithoutOverlap(params: {
     occupied.push({ x: pos.x, y: pos.y, w, h });
   };
 
+  // 1. Register all saved positions using exact CARD_DIMS
   for (const n of params.nodes) {
     if (hidden.has(n.id)) continue;
     const saved = params.savedPositions[n.id];
-    if (saved) register(n.id, saved, 244, 64);
+    if (saved) register(n.id, saved, CARD_DIMS.entity.w, CARD_DIMS.entity.h);
   }
   for (const r of params.resultCards) {
     if (hidden.has(r.id)) continue;
     const saved = params.savedPositions[r.id];
-    if (saved) register(r.id, saved, 320, 214);
+    if (saved) register(r.id, saved, CARD_DIMS.result.w, CARD_DIMS.result.h);
   }
   for (const m of params.allMaps) {
     if (hidden.has(m.id)) continue;
     const saved = params.savedPositions[m.id];
-    if (saved) register(m.id, saved, 300, 182);
+    if (saved) register(m.id, saved, CARD_DIMS.map.w, CARD_DIMS.map.h);
   }
   for (const note of params.notes) {
     if (hidden.has(note.id)) continue;
     const saved = params.savedPositions[note.id];
-    if (saved) register(note.id, saved, 256, 148);
+    if (saved) register(note.id, saved, CARD_DIMS.note.w, CARD_DIMS.note.h);
   }
 
+  // 2. Place NEW result cards FIRST stacked cleanly vertically ("друг над другом") beside their parent entity
+  for (const r of params.resultCards) {
+    if (hidden.has(r.id) || out[r.id]) continue;
+    // Align with sibling results of the same entity if any already exist
+    const existingSibling = params.resultCards.find((other) => other.entityId === r.entityId && out[other.id]);
+    const parentPos = out[r.entityId];
+    const desired = existingSibling
+      ? { x: out[existingSibling.id].x, y: out[existingSibling.id].y }
+      : parentPos
+        ? { x: parentPos.x + CARD_DIMS.entity.w + 116, y: Math.max(40, parentPos.y - 110) }
+        : (fallback[r.id] ?? { x: 440, y: 80 });
+    const spot = findFreeSpot(desired, CARD_DIMS.result.w, CARD_DIMS.result.h, occupied, 40, 4, 'vertical');
+    register(r.id, spot, CARD_DIMS.result.w, CARD_DIMS.result.h);
+  }
+
+  // 3. Place NEW entity nodes cleanly to the right of their parent (past any result column) stacked vertically
   for (const n of params.nodes) {
     if (hidden.has(n.id) || out[n.id]) continue;
     const parentEdge = params.edges.find((e) => e.target === n.id && out[e.source]);
-    const desired = parentEdge
-      ? { x: out[parentEdge.source].x + 300, y: out[parentEdge.source].y }
-      : (fallback[n.id] ?? { x: 80, y: 80 });
-    const spot = findFreeSpot(desired, 244, 64, occupied, 22, 3);
-    register(n.id, spot, 244, 64);
+    let desired = fallback[n.id] ?? { x: 80, y: 80 };
+    if (parentEdge) {
+      const parentId = parentEdge.source;
+      const parentResults = params.resultCards.filter((r) => r.entityId === parentId && out[r.id]);
+      const rightEdgeX =
+        parentResults.length > 0
+          ? Math.max(...parentResults.map((r) => out[r.id].x + CARD_DIMS.result.w)) + 96
+          : out[parentId].x + CARD_DIMS.entity.w + 116;
+      desired = { x: rightEdgeX, y: out[parentId].y };
+    }
+    const spot = findFreeSpot(desired, CARD_DIMS.entity.w, CARD_DIMS.entity.h, occupied, 36, 6, 'vertical');
+    register(n.id, spot, CARD_DIMS.entity.w, CARD_DIMS.entity.h);
   }
 
-  for (const r of params.resultCards) {
-    if (hidden.has(r.id) || out[r.id]) continue;
-    const parentPos = out[r.entityId];
-    const desired = parentPos
-      ? { x: parentPos.x + 290, y: parentPos.y }
-      : (fallback[r.id] ?? { x: 400, y: 80 });
-    const spot = findFreeSpot(desired, 320, 214, occupied, 22, 3);
-    register(r.id, spot, 320, 214);
-  }
-
+  // 4. Place NEW map cards cleanly to the right of their source card stacked vertically
   for (const m of params.allMaps) {
     if (hidden.has(m.id) || out[m.id]) continue;
     const parentPos = m.sourceNodeId ? out[m.sourceNodeId] : undefined;
+    const parentW = m.sourceNodeId?.startsWith('res-') ? CARD_DIMS.result.w : CARD_DIMS.entity.w;
     const desired = parentPos
-      ? { x: parentPos.x + 350, y: parentPos.y }
-      : (fallback[m.id] ?? { x: m.x ?? 760, y: m.y ?? 160 });
-    const spot = findFreeSpot(desired, 300, 182, occupied, 22, 2);
-    register(m.id, spot, 300, 182);
+      ? { x: parentPos.x + parentW + 64, y: parentPos.y }
+      : (fallback[m.id] ?? { x: m.x ?? 820, y: m.y ?? 120 });
+    const spot = findFreeSpot(desired, CARD_DIMS.map.w, CARD_DIMS.map.h, occupied, 38, 4, 'vertical');
+    register(m.id, spot, CARD_DIMS.map.w, CARD_DIMS.map.h);
   }
 
+  // 5. Place NEW notes cleanly without overlap
   for (const note of params.notes) {
     if (hidden.has(note.id) || out[note.id]) continue;
     const desired = fallback[note.id] ?? { x: note.x, y: note.y };
-    const spot = findFreeSpot(desired, 256, 148, occupied, 22, 3);
-    register(note.id, spot, 256, 148);
+    const spot = findFreeSpot(desired, CARD_DIMS.note.w, CARD_DIMS.note.h, occupied, 36, 4, 'horizontal');
+    register(note.id, spot, CARD_DIMS.note.w, CARD_DIMS.note.h);
   }
 
   return out;

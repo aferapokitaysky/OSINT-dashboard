@@ -86,6 +86,7 @@ import {
 import { CaseTimeline } from '@/components/dashboard/case-timeline';
 import { GlassSelect } from '@/components/ui/primitives';
 import {
+  CARD_DIMS,
   addUniqueEdge,
   bestAnchors,
   bezierPath,
@@ -520,25 +521,25 @@ export function OsintWhiteboard({
     });
   }, [positions, graph.nodes, graph.edges, hiddenIds, resultCards, allMaps, notes]);
 
-  // Geometry map for Bezier anchors, hit-testing & marquee
+  // Geometry map for Bezier anchors, hit-testing & marquee (exact CARD_DIMS matching DOM heights)
   const geometries = useMemo(() => {
     const map: Record<string, CardGeometry> = {};
     for (const n of graph.nodes) {
       if (hiddenIds.includes(n.id)) continue;
       const p = resolvedPositions[n.id] ?? { x: 100, y: 100 };
-      map[n.id] = { id: n.id, x: p.x, y: p.y, w: 244, h: 64 };
+      map[n.id] = { id: n.id, x: p.x, y: p.y, w: CARD_DIMS.entity.w, h: CARD_DIMS.entity.h };
     }
     for (const r of resultCards) {
-      const p = resolvedPositions[r.id] ?? { x: 400, y: 100 };
-      map[r.id] = { id: r.id, x: p.x, y: p.y, w: 320, h: 214 };
+      const p = resolvedPositions[r.id] ?? { x: 440, y: 100 };
+      map[r.id] = { id: r.id, x: p.x, y: p.y, w: CARD_DIMS.result.w, h: CARD_DIMS.result.h };
     }
     for (const m of allMaps) {
-      const p = resolvedPositions[m.id] ?? { x: 760, y: 160 };
-      map[m.id] = { id: m.id, x: p.x, y: p.y, w: 300, h: 182 };
+      const p = resolvedPositions[m.id] ?? { x: 820, y: 160 };
+      map[m.id] = { id: m.id, x: p.x, y: p.y, w: CARD_DIMS.map.w, h: CARD_DIMS.map.h };
     }
     for (const n of notes) {
       const p = resolvedPositions[n.id] ?? { x: n.x, y: n.y };
-      map[n.id] = { id: n.id, x: p.x, y: p.y, w: 256, h: 148 };
+      map[n.id] = { id: n.id, x: p.x, y: p.y, w: CARD_DIMS.note.w, h: CARD_DIMS.note.h };
     }
     return map;
   }, [graph.nodes, hiddenIds, resultCards, allMaps, notes, resolvedPositions]);
@@ -602,7 +603,7 @@ export function OsintWhiteboard({
             : 200;
       const spot = pos
         ? { x: desiredX, y: desiredY }
-        : findFreeSpot({ x: desiredX, y: desiredY }, 244, 64, Object.values(geometries), 22, 3);
+        : findFreeSpot({ x: desiredX, y: desiredY }, CARD_DIMS.entity.w, CARD_DIMS.entity.h, Object.values(geometries), 36, 6, 'vertical');
 
       const nextPos = { ...resolvedPositions, [created.entity.id]: spot };
       const nextEdges = fromId ? addUniqueEdge(manualEdges, fromId, created.entity.id, 'linked') : manualEdges;
@@ -806,7 +807,7 @@ export function OsintWhiteboard({
     const desiredY = atPos ? atPos.y - 30 : nearGeom ? nearGeom.y - 10 : rect ? (rect.height / 2 - pan.y) / zoom - 74 : 220;
     const { x, y } = atPos
       ? { x: desiredX, y: desiredY }
-      : findFreeSpot({ x: desiredX, y: desiredY }, 256, 148, Object.values(geometries), 22, 3);
+      : findFreeSpot({ x: desiredX, y: desiredY }, CARD_DIMS.note.w, CARD_DIMS.note.h, Object.values(geometries), 36, 4, 'vertical');
     const note: BoardNote = { id, title: 'Заметка', body: '', x, y };
     const nextNotes = [...notes, note];
     const nextPos = { ...resolvedPositions, [id]: { x, y } };
@@ -827,7 +828,7 @@ export function OsintWhiteboard({
     const desiredY = atPos ? atPos.y - 40 : nearGeom ? nearGeom.y : rect ? (rect.height / 2 - pan.y) / zoom - 91 : 260;
     const { x, y } = atPos
       ? { x: desiredX, y: desiredY }
-      : findFreeSpot({ x: desiredX, y: desiredY }, 300, 182, Object.values(geometries), 22, 2);
+      : findFreeSpot({ x: desiredX, y: desiredY }, CARD_DIMS.map.w, CARD_DIMS.map.h, Object.values(geometries), 38, 4, 'vertical');
     const mapCard: BoardMapCard = { id, label: 'Amsterdam, Netherlands', lat: 52.3676, lon: 4.9041, x, y, sourceNodeId: nearId };
     const nextMaps = [...maps, mapCard];
     const nextPos = { ...resolvedPositions, [id]: { x, y } };
@@ -940,7 +941,7 @@ export function OsintWhiteboard({
     cards.forEach((c, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
-      nextPos[c.id] = { x: startX + col * 340, y: startY + row * 240 };
+      nextPos[c.id] = { x: startX + col * (CARD_DIMS.result.w + 52), y: startY + row * (CARD_DIMS.result.h + 40) };
     });
     setPositions(nextPos);
     scheduleSave({ positions: nextPos });
@@ -1435,7 +1436,7 @@ export function OsintWhiteboard({
     try {
       const report = await api.analyzeFileMetadata(investigation.id, file);
       const rawPos = pos ?? { x: Math.round((-pan.x + 360) / zoom), y: Math.round((-pan.y + 220) / zoom) };
-      const basePos = pos ? rawPos : findFreeSpot(rawPos, 256, 148, Object.values(geometries), 22, 3);
+      const basePos = pos ? rawPos : findFreeSpot(rawPos, CARD_DIMS.note.w, CARD_DIMS.note.h, Object.values(geometries), 36, 4, 'vertical');
       const noteId = `file-${Date.now()}`;
       const metaLines = Object.entries(report.metadata).map(([k, v]) => `${k}: ${v}`);
       const isImage = report.format === 'JPEG' || report.format === 'PNG';

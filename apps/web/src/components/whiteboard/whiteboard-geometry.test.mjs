@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 // Pure JS re-check of geometry contracts (compiled or imported via tsx/node)
 // We test the exact functions by loading compiled TS or testing via node --experimental-strip-types
 import {
+  CARD_DIMS,
   addUniqueEdge,
   bestAnchors,
   bezierPath,
@@ -225,48 +226,109 @@ test('haversineKm and estimateTravelTimes calculate Berlin-London distance accur
 });
 
 test('computeTidyLayout aligns roots, results, maps, and notes sequentially with zero overlaps', () => {
+  const nodes = [
+    { id: 'd1', kind: 'DOMAIN' },
+    { id: 'ip1', kind: 'IP' },
+    { id: 'ip2', kind: 'IP' },
+  ];
+  const resultCards = [
+    { id: 'r1', entityId: 'd1' },
+    { id: 'r2', entityId: 'd1' },
+    { id: 'r3', entityId: 'd1' },
+    { id: 'r4', entityId: 'd1' },
+    { id: 'r5', entityId: 'd1' },
+    { id: 'r6', entityId: 'd1' },
+    { id: 'r7', entityId: 'ip1' },
+    { id: 'r8', entityId: 'ip1' },
+  ];
+  const allMaps = [
+    { id: 'm1', sourceNodeId: 'r1' },
+    { id: 'm2', sourceNodeId: 'r7' },
+  ];
+  const notes = [{ id: 'n1' }, { id: 'n2' }];
   const pos = computeTidyLayout({
-    nodes: [
-      { id: 'd1', kind: 'DOMAIN' },
-      { id: 'ip1', kind: 'IP' },
+    nodes,
+    edges: [
+      { source: 'd1', target: 'ip1' },
+      { source: 'd1', target: 'ip2' },
     ],
-    edges: [{ source: 'd1', target: 'ip1' }],
-    resultCards: [{ id: 'r1', entityId: 'd1' }, { id: 'r2', entityId: 'd1' }],
-    allMaps: [{ id: 'm1', sourceNodeId: 'r1' }],
-    notes: [{ id: 'n1' }],
+    resultCards,
+    allMaps,
+    notes,
     hiddenIds: [],
   });
   assert.ok(pos.d1.x < pos.r1.x);
   assert.ok(pos.r1.x < pos.m1.x);
-  assert.ok(pos.r2.y > pos.r1.y);
-  assert.ok(pos.ip1.y > pos.m1.y);
-  assert.ok(pos.n1.y > pos.r2.y);
+  assert.ok(pos.r2.y >= pos.r1.y + CARD_DIMS.result.h + 36, 'vertical gap between stacked result cards must be >= 36px');
+  assert.ok(pos.ip1.x > pos.m1.x, 'child IP placed cleanly to the right of parent results & maps');
+  assert.ok(pos.r7.x > pos.ip1.x, 'child IP results placed cleanly to the right of child IP');
+  assert.ok(pos.n1.y > pos.r3.y);
+
+  // Strict pairwise zero-overlap check across EVERY card using exact CARD_DIMS
+  const boxes = [
+    ...nodes.map((n) => ({ id: n.id, ...pos[n.id], ...CARD_DIMS.entity })),
+    ...resultCards.map((r) => ({ id: r.id, ...pos[r.id], ...CARD_DIMS.result })),
+    ...allMaps.map((m) => ({ id: m.id, ...pos[m.id], ...CARD_DIMS.map })),
+    ...notes.map((n) => ({ id: n.id, ...pos[n.id], ...CARD_DIMS.note })),
+  ];
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      const overlaps = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+      assert.equal(overlaps, false, `Overlap detected between ${a.id} (${JSON.stringify(a)}) and ${b.id} (${JSON.stringify(b)})`);
+    }
+  }
 });
 
-test('findFreeSpot and resolvePositionsWithoutOverlap prevent newly added cards from stacking', () => {
+test('findFreeSpot and resolvePositionsWithoutOverlap stack newly generated results vertically with zero overlaps', () => {
   const occupied = [
-    { x: 80, y: 80, w: 244, h: 64 },
-    { x: 370, y: 80, w: 320, h: 214 },
+    { x: 80, y: 200, ...CARD_DIMS.entity },
+    { x: 440, y: 90, ...CARD_DIMS.result },
   ];
-  const free = findFreeSpot({ x: 370, y: 80 }, 320, 214, occupied, 22, 3);
-  assert.ok(free.x >= 370 + 320 + 22, `Expected new card to shift right horizontally, got ${JSON.stringify(free)}`);
-  assert.equal(free.y, 80);
+  const free = findFreeSpot({ x: 440, y: 90 }, CARD_DIMS.result.w, CARD_DIMS.result.h, occupied, 40, 4, 'vertical');
+  assert.equal(free.x, 440, '2nd result stacks directly in the same vertical column');
+  assert.ok(free.y >= 90 + CARD_DIMS.result.h + 40, `Expected vertical spacing >= 40px, got ${JSON.stringify(free)}`);
 
+  const resultCards = [
+    { id: 'r1', entityId: 'd1' },
+    { id: 'r2', entityId: 'd1' },
+    { id: 'r3', entityId: 'd1' },
+    { id: 'r4', entityId: 'd1' },
+    { id: 'r5', entityId: 'd1' },
+    { id: 'r6', entityId: 'd1' },
+  ];
   const resolved = resolvePositionsWithoutOverlap({
-    savedPositions: { d1: { x: 80, y: 80 }, r1: { x: 370, y: 80 } },
-    nodes: [{ id: 'd1', kind: 'DOMAIN' }],
+    savedPositions: { d1: { x: 80, y: 200 }, r1: { x: 440, y: 90 } },
+    nodes: [{ id: 'd1', kind: 'IP' }],
     edges: [],
-    resultCards: [
-      { id: 'r1', entityId: 'd1' },
-      { id: 'r2', entityId: 'd1' },
-      { id: 'r3', entityId: 'd1' },
-    ],
-    allMaps: [],
+    resultCards,
+    allMaps: [{ id: 'm1', sourceNodeId: 'r1' }],
     notes: [],
     hiddenIds: [],
   });
-  assert.deepEqual(resolved.d1, { x: 80, y: 80 });
-  assert.deepEqual(resolved.r1, { x: 370, y: 80 });
-  assert.notDeepEqual(resolved.r2, resolved.r1);
-  assert.notDeepEqual(resolved.r3, resolved.r2);
+  assert.deepEqual(resolved.d1, { x: 80, y: 200 });
+  assert.deepEqual(resolved.r1, { x: 440, y: 90 });
+  // r1..r4 stacked cleanly vertically ("друг над другом")
+  assert.equal(resolved.r2.x, resolved.r1.x);
+  assert.ok(resolved.r2.y >= resolved.r1.y + CARD_DIMS.result.h + 36);
+  assert.equal(resolved.r3.x, resolved.r1.x);
+  assert.ok(resolved.r3.y >= resolved.r2.y + CARD_DIMS.result.h + 36);
+  // r5 wraps cleanly to column 2 with zero overlap
+  assert.ok(resolved.r5.x >= resolved.r1.x + CARD_DIMS.result.w + 40);
+
+  // Pairwise zero-overlap verification across all cards
+  const allBoxes = [
+    { id: 'd1', ...resolved.d1, ...CARD_DIMS.entity },
+    ...resultCards.map((r) => ({ id: r.id, ...resolved[r.id], ...CARD_DIMS.result })),
+    { id: 'm1', ...resolved.m1, ...CARD_DIMS.map },
+  ];
+  for (let i = 0; i < allBoxes.length; i++) {
+    for (let j = i + 1; j < allBoxes.length; j++) {
+      const a = allBoxes[i];
+      const b = allBoxes[j];
+      const overlaps = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+      assert.equal(overlaps, false, `Overlap detected between ${a.id} and ${b.id}`);
+    }
+  }
 });
