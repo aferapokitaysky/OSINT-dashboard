@@ -107,8 +107,9 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
   const simNodesRef = useRef<SimNode3D[]>([]);
   const alphaRef = useRef(1);
   const camRef = useRef<Camera3D>({ rx: 0.28, ry: 0.42, dist: 560, panX: 0, panY: 0 });
-  const targetDistRef = useRef(560);
+  const targetCamRef = useRef({ dist: 560, panX: 0, panY: 0 });
   const velRef = useRef({ vx: 0, vy: 0 });
+  const keysRef = useRef<Set<string>>(new Set());
   const projectedRef = useRef<ProjectedNode3D[]>([]);
 
   const dragRef = useRef<{
@@ -163,7 +164,7 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
     const h = canvasRef.current?.clientHeight || window.innerHeight;
     const fit = computeFitCameraDistance(fresh, w, h);
     camRef.current.dist = fit;
-    targetDistRef.current = fit;
+    targetCamRef.current.dist = fit;
   }, [nodes, edges]);
 
   // Reheat physics smoothly when physics sliders change
@@ -177,9 +178,9 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
   const fitView = useCallback(() => {
     const w = canvasRef.current?.clientWidth || window.innerWidth;
     const h = canvasRef.current?.clientHeight || window.innerHeight;
-    targetDistRef.current = computeFitCameraDistance(simNodesRef.current, w, h);
-    camRef.current.panX = 0;
-    camRef.current.panY = 0;
+    targetCamRef.current.dist = computeFitCameraDistance(simNodesRef.current, w, h);
+    targetCamRef.current.panX = 0;
+    targetCamRef.current.panY = 0;
   }, []);
 
   const shufflePhysics = useCallback(() => {
@@ -192,16 +193,27 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
     alphaRef.current = 1;
   }, []);
 
-  // ESC closes settings first, then 3D modal
+  // ESC closes settings first, then 3D modal; WASD / Arrows glide camera smoothly
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (settingsOpen) setSettingsOpen(false);
         else onClose();
+        return;
+      }
+      if (['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        keysRef.current.add(e.key);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.key);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [settingsOpen, onClose]);
 
   // Main 60 FPS Physics + 3D Canvas Render Loop
@@ -227,25 +239,33 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
         canvas.height = Math.round(h * dpr);
       }
 
-      // 1. Physics step
+      // 1. Physics step (always keeps gentle spring life when dragging or settling)
       const simNodes = simNodesRef.current;
+      const t = performance.now() * 0.001;
       if (alphaRef.current > 0.004) {
         step3DPhysics(simNodes, edges, alphaRef.current, {
           centerGravity: cfg.centerGravity,
           repulsion: cfg.repulsion,
           linkLength: cfg.linkLength,
         });
-        // Keep physics alive while dragging a node so connected spheres follow elastically
         if (dragRef.current.mode === 'node' || dragRef.current.mode === 'cluster') {
-          alphaRef.current = Math.max(alphaRef.current, 0.45);
+          alphaRef.current = Math.max(alphaRef.current, 0.48);
         } else {
-          alphaRef.current *= 0.991;
+          alphaRef.current *= 0.992;
         }
       }
 
-      // 2. Smooth camera zoom & angular inertia + optional auto-rotate
+      // 2. Smooth camera zoom, pan, keyboard glide & angular inertia + optional auto-rotate
       const cam = camRef.current;
-      cam.dist += (targetDistRef.current - cam.dist) * 0.16;
+      const keys = keysRef.current;
+      if (keys.has('w') || keys.has('ArrowUp')) targetCamRef.current.panY += 9;
+      if (keys.has('s') || keys.has('ArrowDown')) targetCamRef.current.panY -= 9;
+      if (keys.has('a') || keys.has('ArrowLeft')) targetCamRef.current.panX += 9;
+      if (keys.has('d') || keys.has('ArrowRight')) targetCamRef.current.panX -= 9;
+
+      cam.dist += (targetCamRef.current.dist - cam.dist) * 0.14;
+      cam.panX += (targetCamRef.current.panX - cam.panX) * 0.16;
+      cam.panY += (targetCamRef.current.panY - cam.panY) * 0.16;
 
       if (dragRef.current.mode === 'none') {
         cam.ry += velRef.current.vy;
@@ -272,12 +292,19 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
         }
       }
 
-      // 4. Project all 3D nodes
+      // 4. Project all 3D nodes with organic zero-gravity floating drift ("сами летают")
       const projById = new Map<string, ProjectedNode3D>();
-      for (const n of simNodes) {
-        const p = projectPoint3D(n, cam, w, h, 540);
-        const degBoost = Math.min(3.5, n.degree * 0.45);
-        const r = Math.max(3, Math.min(22, (5.5 + degBoost) * cfg.nodeSize * 0.72 * p.scale));
+      for (let idx = 0; idx < simNodes.length; idx++) {
+        const n = simNodes[idx];
+        const phase = idx * 1.73 + 0.5;
+        const floatAmp = n.pinned ? 0 : 7.5;
+        const fx = n.x + Math.sin(t * 0.65 + phase) * floatAmp;
+        const fy = n.y + Math.cos(t * 0.52 + phase * 1.3) * floatAmp;
+        const fz = n.z + Math.sin(t * 0.43 + phase * 0.8) * floatAmp;
+
+        const p = projectPoint3D({ x: fx, y: fy, z: fz }, cam, w, h, 560);
+        const degBoost = Math.min(2.8, n.degree * 0.35);
+        const r = Math.max(3, Math.min(24, (5.2 + degBoost) * cfg.nodeSize * 0.78 * p.scale));
         projById.set(n.id, {
           id: n.id,
           label: n.label,
@@ -360,38 +387,38 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
           ctx.fill();
         }
 
-        // 3D radial-shaded sphere
+        // Crisp matte luminous sphere matching reference screenshot
         const grad = ctx.createRadialGradient(
-          p.sx - p.r * 0.3,
-          p.sy - p.r * 0.3,
-          p.r * 0.12,
+          p.sx - p.r * 0.25,
+          p.sy - p.r * 0.25,
+          p.r * 0.1,
           p.sx,
           p.sy,
           p.r,
         );
-        grad.addColorStop(0, hexToRgba('#ffffff', Math.min(1, alpha + 0.12)));
-        grad.addColorStop(0.55, hexToRgba(fillBase, alpha));
-        grad.addColorStop(1, hexToRgba('#2c2f3a', alpha * 0.95));
+        grad.addColorStop(0, hexToRgba('#eef0f5', Math.min(1, alpha + 0.08)));
+        grad.addColorStop(0.7, hexToRgba(fillBase, alpha));
+        grad.addColorStop(1, hexToRgba(fillBase, Math.max(0.2, alpha * 0.82)));
 
         ctx.beginPath();
         ctx.arc(p.sx, p.sy, p.r, 0, Math.PI * 2);
         ctx.fillStyle = grad;
         ctx.fill();
 
-        // Floating centered label above sphere (matches screenshot)
+        // Floating centered label above sphere with dramatic perspective depth scaling
         const showLabel =
           isHovered ||
           isSelected ||
-          (cfg.alwaysShowLabels && !isDimmed && p.scale > 0.42);
+          (cfg.alwaysShowLabels && !isDimmed && p.scale > 0.38);
         if (showLabel) {
-          const fontSize = Math.max(9.5, Math.min(14, 11.5 * p.scale));
+          const fontSize = Math.max(8.5, Math.min(17.5, 11.5 * p.scale));
           ctx.font = `${isHovered || isSelected ? '600' : '400'} ${fontSize.toFixed(1)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'bottom';
-          const textAlpha = isHovered || isSelected ? 0.98 : Math.min(0.88, depthAlpha * 0.92);
+          const textAlpha = isHovered || isSelected ? 0.98 : Math.min(0.9, depthAlpha * 0.92);
           ctx.fillStyle = `rgba(236, 236, 239, ${textAlpha.toFixed(2)})`;
-          const text = p.label.length > 38 ? `${p.label.slice(0, 36)}…` : p.label;
-          ctx.fillText(text, p.sx, p.sy - p.r - 6);
+          const text = p.label.length > 40 ? `${p.label.slice(0, 38)}…` : p.label;
+          ctx.fillText(text, p.sx, p.sy - p.r - 7);
         }
       }
 
@@ -419,7 +446,7 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
     e.currentTarget.setPointerCapture(e.pointerId);
     const hit = findHit(e.clientX, e.clientY);
 
-    if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
+    if (e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey)) {
       dragRef.current = { mode: 'pan', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY };
       return;
     }
@@ -485,8 +512,8 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
       camRef.current.rx = Math.max(-1.45, Math.min(1.45, camRef.current.rx + drx));
       velRef.current = { vx: drx * 0.75, vy: dry * 0.75 };
     } else if (d.mode === 'pan') {
-      camRef.current.panX += dx;
-      camRef.current.panY += dy;
+      targetCamRef.current.panX += dx;
+      targetCamRef.current.panY += dy;
     } else if (d.mode === 'node' && d.nodeId) {
       const delta3 = screenDeltaToWorld3D(dx, dy, d.nodeScale ?? 1, camRef.current);
       const sn = simNodesRef.current.find((n) => n.id === d.nodeId);
@@ -556,7 +583,7 @@ export function Whiteboard3DModal({ nodes, edges, clusters, onFocusNode, onClose
         onDoubleClick={onDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
         onWheel={(e) => {
-          targetDistRef.current = Math.max(180, Math.min(1450, targetDistRef.current + e.deltaY * 0.55));
+          targetCamRef.current.dist = Math.max(180, Math.min(1450, targetCamRef.current.dist + e.deltaY * 0.55));
         }}
         className={`h-full w-full ${
           hovered ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
