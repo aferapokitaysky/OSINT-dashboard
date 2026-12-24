@@ -28,15 +28,15 @@ export class InvestigationsController {
   @Get(':id/graph')
   @Roles(Role.ANALYST, Role.ADMIN, Role.VIEWER)
   @ApiOperation({ summary: 'Get investigation graph state' })
-  getGraph(@Param('id') id: string) {
-    return this.graphService.getState(id);
+  getGraph(@Param('id') id: string, @Req() req: Request) {
+    return this.graphService.getState(id, req.user as any);
   }
 
   @Post(':id/graph')
   @Roles(Role.ANALYST, Role.ADMIN)
   @ApiOperation({ summary: 'Save investigation graph state' })
-  saveGraph(@Param('id') id: string, @Body() data: any) {
-    return this.graphService.saveState(id, data);
+  saveGraph(@Param('id') id: string, @Body() data: any, @Req() req: Request) {
+    return this.graphService.saveState(id, data, req.user as any);
   }
 
   @Post()

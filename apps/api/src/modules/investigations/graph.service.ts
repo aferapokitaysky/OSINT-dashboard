@@ -1,18 +1,27 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Role, SessionUser } from '@osint/types';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class GraphService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async saveState(investigationId: string, data: any) {
+  private async assertAccess(investigationId: string, user?: SessionUser) {
     const investigation = await this.prisma.investigation.findUnique({
       where: { id: investigationId },
+      select: { id: true, ownerId: true },
     });
-
     if (!investigation) {
       throw new NotFoundException('Investigation not found');
     }
+    if (user && user.role !== Role.ADMIN && investigation.ownerId !== user.id) {
+      throw new ForbiddenException('Access denied to this investigation');
+    }
+    return investigation;
+  }
+
+  async saveState(investigationId: string, data: any, user?: SessionUser) {
+    await this.assertAccess(investigationId, user);
 
     return this.prisma.graphState.upsert({
       where: { investigationId },
@@ -24,7 +33,8 @@ export class GraphService {
     });
   }
 
-  async getState(investigationId: string) {
+  async getState(investigationId: string, user?: SessionUser) {
+    await this.assertAccess(investigationId, user);
     const [links, saved] = await Promise.all([
       this.prisma.investigationEntity.findMany({
         where: { investigationId },

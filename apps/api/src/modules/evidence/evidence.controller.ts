@@ -37,7 +37,7 @@ export class InvestigationEvidenceController {
   @Roles(Role.ADMIN, Role.ANALYST)
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Upload a file as evidence; queues hash + metadata analysis' })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 25 * 1024 * 1024 } }))
   async uploadFile(
     @Param('id') investigationId: string,
     @UploadedFile() file: Express.Multer.File,

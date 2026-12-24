@@ -21,7 +21,7 @@ function isPrivateIp(ip: string): boolean {
 async function assertPublicUrl(rawUrl: string): Promise<URL> {
   const parsed = new URL(rawUrl);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Only HTTP(S) allowed');
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) throw new Error('Internal host blocked');
   if (isIP(host)) {
     if (isPrivateIp(host)) throw new Error('Private IP blocked');

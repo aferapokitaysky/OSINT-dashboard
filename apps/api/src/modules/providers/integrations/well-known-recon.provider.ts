@@ -19,7 +19,7 @@ function isPrivateIp(ip: string): boolean {
 
 async function assertPublicOrigin(raw: string): Promise<string> {
   const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) throw new Error('Internal host blocked');
   if (isIP(host)) {
     if (isPrivateIp(host)) throw new Error('Private IP blocked');
