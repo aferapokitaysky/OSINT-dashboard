@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Search } from 'lucide-react';
+import { ArrowUpRight, Search } from 'lucide-react';
 import { api, EntityKind } from '@/lib/api';
 import { Badge, EmptyState, GlassSelect, QueryError, Skeleton } from '@/components/ui/primitives';
 
@@ -29,8 +29,8 @@ export default function EntitiesPage() {
 
   return (
     <div className="mx-auto max-w-6xl animate-fade-up space-y-6 pb-12">
-      <header className="border-b border-white/[0.08] pb-6">
-        <p className="eyebrow">Реестр / индекс индикаторов</p>
+      <header className="ledger-heading">
+        <p className="eyebrow">Реестр / индикаторы</p>
         <h1 className="mt-1.5 text-3xl font-semibold tracking-tight text-white">Сущности</h1>
         <p className="mt-1.5 max-w-2xl text-xs leading-5 text-zinc-400">
           Все индикаторы и объекты, собранные на ваших досках. Нажмите на карточку, чтобы открыть полное досье.
@@ -69,25 +69,26 @@ export default function EntitiesPage() {
         />
       )}
 
-      <div className="grid gap-3 md:grid-cols-2">
-        {items.map((item) => (
-          <Link href={`/entities/${item.id}`} key={item.id} className="wb-card group rounded-2xl p-4">
-            <div className="flex items-center justify-between gap-3">
-              <Badge value={item.kind} />
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[11px] text-zinc-400">
-                  Риск <b className="text-zinc-100">{item.riskScore.toFixed(1)}</b>
+      {items.length > 0 && (
+        <section className="ledger-table" aria-label="Реестр сущностей">
+          <div className="ledger-row ledger-columns" aria-hidden="true">
+            <span>Тип</span><span>Значение</span><span>Риск</span><span />
+          </div>
+          {items.map((item) => (
+            <Link href={`/entities/${item.id}`} key={item.id} className="ledger-row">
+              <span><Badge value={item.kind} /></span>
+              <span className="min-w-0">
+                <span className="block truncate font-mono text-sm text-white">{item.value}</span>
+                <span className="mt-1 block text-xs text-zinc-500">
+                  {item.lastEnrichedAt ? new Date(item.lastEnrichedAt).toLocaleString('ru') : 'Ещё не проверялось'}
                 </span>
-                <ArrowRight className="h-3.5 w-3.5 text-zinc-500 transition group-hover:translate-x-0.5 group-hover:text-white" />
-              </div>
-            </div>
-            <p className="mt-3 truncate font-mono text-sm font-medium text-white">{item.value}</p>
-            <p className="mt-1.5 text-[11px] text-zinc-500">
-              Обновлено: {item.lastEnrichedAt ? new Date(item.lastEnrichedAt).toLocaleString('ru') : 'ещё не проверялось'}
-            </p>
-          </Link>
-        ))}
-      </div>
+              </span>
+              <span className="font-mono text-xs text-zinc-300">Риск {item.riskScore.toFixed(1)}</span>
+              <ArrowUpRight className="h-4 w-4 text-[#98aee2] max-sm:hidden" aria-hidden="true" />
+            </Link>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

@@ -10,7 +10,7 @@ export default function LogsPage() {
 
   return (
     <div className="mx-auto max-w-6xl animate-fade-up space-y-6 pb-12">
-      <header className="border-b border-white/[0.08] pb-6">
+      <header className="ledger-heading">
         <p className="eyebrow">Журнал действий</p>
         <h1 className="mt-1.5 text-3xl font-semibold tracking-tight text-white">Журнал аудита</h1>
         <p className="mt-1.5 max-w-2xl text-xs leading-5 text-zinc-400">
