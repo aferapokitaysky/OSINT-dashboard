@@ -98,3 +98,9 @@ docker compose up -d --build
 ```
 
 Open `http://localhost:8080` (or your configured `NGINX_PORT`). See [`docs/architecture.md`](docs/architecture.md), [`docs/providers.md`](docs/providers.md), [`docs/whiteboard.md`](docs/whiteboard.md), [`docs/api-reference.md`](docs/api-reference.md), and [`docs/security-and-testing.md`](docs/security-and-testing.md) for complete documentation.
+
+### Sherlock
+
+Для необязательного поиска через Sherlock установите `sherlock-project` и задайте `SHERLOCK_EXECUTABLE` абсолютным путём к команде `sherlock` на сервере API. Без настройки провайдер отключён. Совпадение имени само по себе не подтверждает принадлежность профилей одному человеку.
+
+Для Holehe аналогично задайте `HOLEHE_EXECUTABLE` абсолютным путём к команде `holehe`. Используйте эти проверки только при наличии разрешения на обработку адреса.

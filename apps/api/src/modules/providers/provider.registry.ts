@@ -13,6 +13,8 @@ import { EtherscanProvider } from './integrations/etherscan.provider';
 import { CryptoBlockchainProvider } from './integrations/crypto-blockchain.provider';
 import { IpGeoProvider } from './integrations/ip-geo.provider';
 import { CrtShProvider } from './integrations/crtsh.provider';
+import { HoleheProvider } from './integrations/holehe.provider';
+import { SherlockProvider } from './integrations/sherlock.provider';
 import { UsernameOsintProvider } from './integrations/username-osint.provider';
 import { WaybackProvider } from './integrations/wayback.provider';
 import { HttpHeadersProvider } from './integrations/http-headers.provider';
@@ -71,6 +73,8 @@ export class ProviderRegistry implements OnModuleInit {
     this.register(new IpGeoProvider());
     this.register(new CrtShProvider());
     this.register(new UsernameOsintProvider());
+    this.register(new HoleheProvider(this.configService.get<string>('HOLEHE_EXECUTABLE')));
+    this.register(new SherlockProvider(this.configService.get<string>('SHERLOCK_EXECUTABLE')));
     this.register(new WaybackProvider());
     this.register(new HttpHeadersProvider());
     this.register(new EmailIntelProvider());
