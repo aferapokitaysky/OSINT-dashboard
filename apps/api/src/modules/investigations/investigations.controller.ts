@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Req, UsePipes } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Req, Query, UsePipes } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { InvestigationsService } from './investigations.service';
 import { GraphService } from './graph.service';
@@ -25,6 +25,14 @@ export class InvestigationsController {
     private readonly graphService: GraphService,
   ) {}
 
+  @Get(':id/graph/computed')
+  @Roles(Role.ANALYST, Role.ADMIN, Role.VIEWER)
+  @ApiOperation({ summary: 'Get accessible entity relations around an investigation' })
+  computedGraph(@Param('id') id: string, @Req() req: Request,
+    @Query('depth') depth?: string, @Query('minConfidence') minConfidence?: string) {
+    return this.graphService.getGraphData(id, req.user as any, depth, minConfidence);
+  }
+
   @Get(':id/graph')
   @Roles(Role.ANALYST, Role.ADMIN, Role.VIEWER)
   @ApiOperation({ summary: 'Get investigation graph state' })
@@ -50,7 +58,10 @@ export class InvestigationsController {
   @Get()
   @Roles(Role.ADMIN, Role.ANALYST, Role.VIEWER)
   @ApiOperation({ summary: 'List investigations' })
-  findAll(@Req() req: Request) {
+  findAll(@Req() req: Request, @Query('cursor') cursor?: string, @Query('limit') limit?: string) {
+    if (cursor !== undefined || limit !== undefined) {
+      return this.investigationsService.findPage(req.user as any, cursor, limit);
+    }
     return this.investigationsService.findAll(req.user as any);
   }
 
@@ -94,7 +105,10 @@ export class InvestigationsController {
   @Get(':id/entities')
   @Roles(Role.ADMIN, Role.ANALYST, Role.VIEWER)
   @ApiOperation({ summary: 'List entities attached to this investigation' })
-  listEntities(@Param('id') id: string, @Req() req: Request) {
+  listEntities(@Param('id') id: string, @Req() req: Request, @Query('cursor') cursor?: string, @Query('limit') limit?: string) {
+    if (cursor !== undefined || limit !== undefined) {
+      return this.investigationsService.entityPage(id, req.user as any, cursor, limit);
+    }
     return this.investigationsService.listEntities(id, req.user as any);
   }
 
