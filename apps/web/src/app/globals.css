@@ -227,3 +227,38 @@ html.custom-cursor-on [role=button] {
 html.wb-light { color-scheme: light; background: #f4f5f7; }
 html.wb-light body { filter: invert(0.92) hue-rotate(180deg); }
 html.wb-light img, html.wb-light iframe { filter: invert(1) hue-rotate(180deg); }
+
+/* Табличный журнал наблюдений использует сетку только на широком экране. */
+.ledger-heading {
+  border-bottom: 1px solid #ffffff18;
+  padding-bottom: 1.5rem;
+}
+.ledger-table {
+  overflow: hidden;
+  border: 1px solid #ffffff18;
+  background: #18181b;
+  border-radius: 12px;
+}
+.ledger-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) 8rem 2rem;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid #ffffff12;
+}
+.ledger-row:last-child { border-bottom: 0; }
+a.ledger-row:hover { background: #ffffff08; }
+.ledger-row:focus-visible { outline: 2px solid #6c8cd5; outline-offset: -2px; }
+.ledger-columns {
+  color: #a1a1aa;
+  background: #202024;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+@media (max-width: 640px) {
+  .ledger-row { grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; padding: .85rem; }
+  .ledger-columns { display: none; }
+}
