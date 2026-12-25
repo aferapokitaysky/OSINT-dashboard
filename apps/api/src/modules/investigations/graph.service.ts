@@ -1,10 +1,14 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Role, SessionUser } from '@osint/types';
+import { AccessControlService } from '../../common/access-control.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class GraphService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly accessControl: AccessControlService,
+  ) {}
 
   private async assertAccess(investigationId: string, user?: SessionUser) {
     const investigation = await this.prisma.investigation.findUnique({
@@ -18,6 +22,55 @@ export class GraphService {
       throw new ForbiddenException('Access denied to this investigation');
     }
     return investigation;
+  }
+
+  async getGraphData(investigationId: string, user: SessionUser, depthRaw?: string, confidenceRaw?: string) {
+    await this.assertAccess(investigationId, user);
+    const parsedDepth = Number(depthRaw ?? 1);
+    const depth = Number.isFinite(parsedDepth) ? Math.min(3, Math.max(1, Math.floor(parsedDepth))) : 1;
+    const parsedConfidence = Number(confidenceRaw ?? 0);
+    const minConfidence = Number.isFinite(parsedConfidence) ? Math.min(1, Math.max(0, parsedConfidence)) : 0;
+    const seeds = await this.prisma.investigationEntity.findMany({
+      where: { investigationId }, select: { entityId: true },
+    });
+    const visited = new Set(seeds.map((seed) => seed.entityId));
+    const edges = new Map<string, {
+      id: string; source: string; target: string; relation: string; confidence: number; sourceName: string;
+    }>();
+    let frontier = [...visited];
+    const accessible = this.accessControl.entityAccessWhere(user);
+    for (let hop = 0; hop < depth && frontier.length; hop++) {
+      const relations = await this.prisma.entityRelation.findMany({
+        where: {
+          confidence: { gte: minConfidence },
+          OR: [{ fromId: { in: frontier } }, { toId: { in: frontier } }],
+          from: accessible, to: accessible,
+        },
+        orderBy: { id: 'asc' }, take: 1000,
+      });
+      const next: string[] = [];
+      for (const relation of relations) {
+        edges.set(relation.id, {
+          id: relation.id, source: relation.fromId, target: relation.toId,
+          relation: relation.relation, confidence: relation.confidence, sourceName: relation.source,
+        });
+        for (const id of [relation.fromId, relation.toId]) {
+          if (!visited.has(id)) { visited.add(id); next.push(id); }
+        }
+      }
+      frontier = next;
+    }
+    const entities = await this.prisma.entity.findMany({
+      where: { id: { in: [...visited] }, ...accessible },
+      select: { id: true, value: true, kind: true, findings: { select: { score: true } } },
+    });
+    return {
+      nodes: entities.map((entity) => ({
+        id: entity.id, label: entity.value, kind: entity.kind,
+        riskScore: entity.findings.reduce((sum, finding) => sum + finding.score, 0),
+      })),
+      edges: [...edges.values()],
+    };
   }
 
   async saveState(investigationId: string, data: any, user?: SessionUser) {
