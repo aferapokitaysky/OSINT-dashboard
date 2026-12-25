@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 jobs:
@@ -25,6 +25,7 @@ jobs:
       - run: pnpm --filter @osint/plugin-sdk build
       - run: pnpm typecheck
       - run: pnpm lint
+      - run: pnpm --filter @osint/api test
 
   build:
     runs-on: ubuntu-latest

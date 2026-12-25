@@ -21,7 +21,7 @@ export default function Home() {
 
   const investigations = useQuery({ queryKey: ['investigations'], queryFn: () => api.investigations() });
   const entities = useQuery({ queryKey: ['entities'], queryFn: () => api.entities() });
-  const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
+  const activity = useQuery({ queryKey: ['activity'], queryFn: () => api.activity() });
 
   const createQuickBoard = useMutation({
     mutationFn: () => {
