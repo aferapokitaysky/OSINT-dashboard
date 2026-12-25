@@ -9,9 +9,12 @@ import { VirusTotalProvider } from './integrations/virustotal.provider';
 import { AbuseIpDbProvider } from './integrations/abuseipdb.provider';
 import { WhoisProvider } from './integrations/whois.provider';
 import { DnsProvider } from './integrations/dns.provider';
+import { EtherscanProvider } from './integrations/etherscan.provider';
 import { CryptoBlockchainProvider } from './integrations/crypto-blockchain.provider';
 import { IpGeoProvider } from './integrations/ip-geo.provider';
 import { CrtShProvider } from './integrations/crtsh.provider';
+import { HoleheProvider } from './integrations/holehe.provider';
+import { SherlockProvider } from './integrations/sherlock.provider';
 import { UsernameOsintProvider } from './integrations/username-osint.provider';
 import { WaybackProvider } from './integrations/wayback.provider';
 import { HttpHeadersProvider } from './integrations/http-headers.provider';
@@ -49,6 +52,7 @@ export class ProviderRegistry implements OnModuleInit {
     string,
     { envKey: string; create: (apiKey?: string) => BaseProvider }
   > = {
+    etherscan: { envKey: 'ETHERSCAN_API_KEY', create: (apiKey) => new EtherscanProvider({ apiKey }) },
     shodan: { envKey: 'SHODAN_API_KEY', create: (apiKey) => new ShodanProvider({ apiKey }) },
     hibp: { envKey: 'HIBP_API_KEY', create: (apiKey) => new HibpProvider({ apiKey }) },
     virustotal: { envKey: 'VIRUSTOTAL_API_KEY', create: (apiKey) => new VirusTotalProvider({ apiKey }) },
@@ -69,6 +73,8 @@ export class ProviderRegistry implements OnModuleInit {
     this.register(new IpGeoProvider());
     this.register(new CrtShProvider());
     this.register(new UsernameOsintProvider());
+    this.register(new HoleheProvider(this.configService.get<string>('HOLEHE_EXECUTABLE')));
+    this.register(new SherlockProvider(this.configService.get<string>('SHERLOCK_EXECUTABLE')));
     this.register(new WaybackProvider());
     this.register(new HttpHeadersProvider());
     this.register(new EmailIntelProvider());
