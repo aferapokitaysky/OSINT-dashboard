@@ -7,7 +7,6 @@ import {
   Check,
   Copy,
   HelpCircle,
-  KeyRound,
   Lock,
   Palette,
   Pencil,

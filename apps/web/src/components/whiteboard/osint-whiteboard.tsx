@@ -43,7 +43,6 @@ import {
   ClipboardPaste,
   Layers,
   Eraser,
-  CopyPlus,
   ChevronDown,
   ChevronRight,
   MessageSquare,
