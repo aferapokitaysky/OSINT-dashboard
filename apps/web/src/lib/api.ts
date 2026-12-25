@@ -213,6 +213,9 @@ async function refreshAccessToken(): Promise<string | null> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Raw = Record<string, any>;
 const page = <T>(items: T[]): Paginated<T> => ({ items, nextCursor: null, total: items.length });
+function mapPage<T>(raw: Raw[] | Paginated<Raw>, map: (item: Raw) => T): Paginated<T> {
+  return Array.isArray(raw) ? page(raw.map(map)) : { ...raw, items: raw.items.map(map) };
+}
 function entity(raw: Raw): Entity { return { id: raw.id, kind: raw.kind, value: raw.value, normalized: raw.normalized ?? raw.value.toLowerCase(), riskScore: raw.findings?.reduce?.((sum: number, finding: Raw) => sum + (finding.score ?? 0), 0) ?? 0, lastEnrichedAt: raw.results?.[0]?.fetchedAt }; }
 function investigation(raw: Raw): Investigation { return { id: raw.id, title: raw.title, description: raw.description ?? undefined, status: raw.status, tags: raw.tags ?? [], owner: raw.owner ?? { id: raw.ownerId, displayName: 'Investigation owner' }, counts: raw.counts ?? { entities: raw._count?.entities ?? raw.entities?.length ?? 0, findings: raw._count?.findings ?? 0, evidence: raw._count?.evidence ?? raw.evidence?.length ?? 0, alerts: raw._count?.alerts ?? raw.alerts?.length ?? 0 }, createdAt: raw.createdAt, updatedAt: raw.updatedAt }; }
 function dossier(raw: Raw): EntityDossier { const source = entity(raw); return { entity: source, notes: raw.notes ?? undefined, findings: (raw.findings ?? []).map((finding: Raw) => ({ ...finding, entityId: finding.entityId ?? source.id, confidence: finding.confidence ?? 1, observedAt: finding.observedAt ?? finding.createdAt, fetchedAt: finding.fetchedAt ?? finding.createdAt })), results: raw.results ?? [], relations: [...(raw.outRelations ?? []).map((relation: Raw) => ({ id: relation.id, source: relation.fromId, target: relation.toId, relation: relation.relation, confidence: relation.confidence, sourceName: relation.source, entity: relation.to ? entity(relation.to) : undefined })), ...(raw.inRelations ?? []).map((relation: Raw) => ({ id: relation.id, source: relation.fromId, target: relation.toId, relation: relation.relation, confidence: relation.confidence, sourceName: relation.source, entity: relation.from ? entity(relation.from) : undefined }))] }; }
@@ -231,16 +234,16 @@ export const api = {
   sessions: () => request<{ items: ActiveSession[]; total: number }>('/auth/sessions'),
   revokeOtherSessions: (currentRefreshToken?: string) =>
     request<{ revokedCount: number }>('/auth/sessions/revoke-others', { method: 'POST', body: JSON.stringify({ currentRefreshToken }) }),
-  investigations: async (params = '') => page((await request<Raw[]>(`/investigations${params}`)).map(investigation)),
+  investigations: async (params = '') => mapPage(await request<Raw[] | Paginated<Raw>>(`/investigations${params}`), investigation),
   investigation: async (id: string) => investigation(await request<Raw>(`/investigations/${id}`)),
   createInvestigation: async (body: { title: string; description?: string; tags?: string[] }) => investigation(await request<Raw>('/investigations', { method: 'POST', body: JSON.stringify(body) })),
   updateInvestigation: async (id: string, body: { title?: string; description?: string; tags?: string[]; status?: string }) => investigation(await request<Raw>(`/investigations/${id}`, { method: 'PATCH', body: JSON.stringify(body) })),
   deleteInvestigation: (id: string) => request<{ deleted: boolean; id: string }>(`/investigations/${id}`, { method: 'DELETE' }),
-  caseEntities: async (id: string): Promise<Paginated<CaseEntity>> => page((await request<Raw[]>(`/investigations/${id}/entities`)).map((raw: Raw): CaseEntity => ({ id: raw.id, investigationId: id, entity: entity(raw.entity ?? raw), notes: raw.notes ?? undefined, tags: raw.tags ?? [], status: raw.status ?? 'ACTIVE', addedAt: raw.addedAt ?? raw.createdAt }))),
+  caseEntities: async (id: string, params = ''): Promise<Paginated<CaseEntity>> => mapPage(await request<Raw[] | Paginated<Raw>>(`/investigations/${id}/entities${params}`), (raw: Raw): CaseEntity => ({ id: raw.id, investigationId: id, entity: entity(raw.entity ?? raw), notes: raw.notes ?? undefined, tags: raw.tags ?? [], status: raw.status ?? 'ACTIVE', addedAt: raw.addedAt ?? raw.createdAt })),
   addEntity: async (id: string, body: { kind: EntityKind; value: string; notes?: string }) => { const raw = await request<Raw>(`/investigations/${id}/entities`, { method: 'POST', body: JSON.stringify(body) }); return { id: raw.id, investigationId: id, entity: entity(raw.entity ?? raw), notes: raw.notes ?? undefined, tags: raw.tags ?? [], status: (raw.status ?? 'ACTIVE') as 'ACTIVE', addedAt: raw.addedAt ?? raw.createdAt }; },
   detachEntity: (investigationId: string, entityId: string) => request<{ detached: boolean }>(`/investigations/${investigationId}/entities/${entityId}`, { method: 'DELETE' }),
   entity: async (id: string) => dossier(await request<Raw>(`/entities/${id}`)),
-  entities: async (params = '') => page((await request<Raw[]>(`/entities${params}`)).map(entity)),
+  entities: async (params = '') => mapPage(await request<Raw[] | Paginated<Raw>>(`/entities${params}`), entity),
   enrich: (id: string, providers?: string[]) => request<{ jobId: string }>(`/entities/${id}/enrichments`, { method: 'POST', body: JSON.stringify(providers?.length ? { providers } : {}) }),
   enrichmentStatus: (jobId: string) => request<{ id: string; state: string; progress?: number; failedReason?: string }>(`/enrichments/${jobId}`),
   graph: (id: string) => request<InvestigationGraph>(`/investigations/${id}/graph`),
@@ -263,7 +266,8 @@ export const api = {
   evidence: (investigationId: string) => request<Paginated<Evidence>>(`/investigations/${investigationId}/evidence`),
   uploadEvidence: (investigationId: string, file: File) => { const form = new FormData(); form.append('file', file); return request<Evidence>(`/investigations/${investigationId}/evidence/files`, { method: 'POST', body: form }); },
   analyzeFileMetadata: (investigationId: string, file: File) => { const form = new FormData(); form.append('file', file); return request<FileIntelReport>(`/investigations/${investigationId}/file-intel`, { method: 'POST', body: form }); },
-  activity: () => request<Paginated<ActivityLog>>('/activity'),
+  activity: (params = '') => request<Paginated<ActivityLog>>(`/activity${params}`),
+  computedGraph: (id: string, params = '') => request<InvestigationGraph>(`/investigations/${id}/graph/computed${params}`),
 };
 
 export function detectEntityKind(value: string): EntityKind | null {

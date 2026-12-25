@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { Badge, EmptyState, QueryError, Skeleton } from '@/components/ui/primitives';
 
 export default function LogsPage() {
-  const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
+  const activity = useQuery({ queryKey: ['activity'], queryFn: () => api.activity() });
 
   return (
     <div className="mx-auto max-w-6xl animate-fade-up space-y-6 pb-12">

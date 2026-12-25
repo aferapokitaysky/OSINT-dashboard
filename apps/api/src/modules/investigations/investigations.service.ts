@@ -1,3 +1,4 @@
+import { parseLimit, sliceCursorPage } from '../../common/pagination';
 import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlService } from '../../common/access-control.service';
@@ -44,6 +45,23 @@ export class InvestigationsService {
         _count: { select: { entities: true, evidence: true, alerts: true } },
       },
     });
+  }
+
+  async findPage(user: SessionUser, cursor?: string, limit?: string) {
+    const take = parseLimit(limit);
+    const where = this.accessControl.investigationAccessWhere(user);
+    const [rows, total] = await Promise.all([
+      this.prisma.investigation.findMany({
+        where, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: take + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        include: {
+          owner: { select: { displayName: true } },
+          _count: { select: { entities: true, evidence: true, alerts: true } },
+        },
+      }),
+      this.prisma.investigation.count({ where }),
+    ]);
+    return { ...sliceCursorPage(rows, take), total };
   }
 
   async findOne(id: string, user: SessionUser) {
@@ -169,6 +187,26 @@ export class InvestigationsService {
         },
       },
     });
+  }
+
+  async entityPage(investigationId: string, user: SessionUser, cursor?: string, limit?: string) {
+    if (!(await this.accessControl.canAccessInvestigation(user, investigationId))) {
+      throw new ForbiddenException('Access denied to this investigation');
+    }
+    const take = parseLimit(limit);
+    const where = { investigationId };
+    const [rows, total] = await Promise.all([
+      this.prisma.investigationEntity.findMany({
+        where, orderBy: [{ addedAt: 'desc' }, { id: 'desc' }], take: take + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        include: { entity: { include: {
+          findings: { select: { score: true } },
+          results: { select: { fetchedAt: true }, orderBy: { fetchedAt: 'desc' }, take: 1 },
+        } } },
+      }),
+      this.prisma.investigationEntity.count({ where }),
+    ]);
+    return { ...sliceCursorPage(rows, take), total };
   }
 
   async detachEntity(investigationId: string, entityId: string, user: SessionUser) {

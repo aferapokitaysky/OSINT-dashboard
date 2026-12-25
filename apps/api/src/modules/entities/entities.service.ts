@@ -1,3 +1,4 @@
+import { parseLimit, sliceCursorPage } from '../../common/pagination';
 import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlService } from '../../common/access-control.service';
@@ -45,6 +46,38 @@ export class EntitiesService {
         createdBy: { select: { displayName: true } },
       },
     });
+  }
+
+  async findPage(user: SessionUser, investigationId?: string, cursor?: string, limit?: string) {
+    const take = parseLimit(limit);
+    if (investigationId) {
+      if (!(await this.accessControl.canAccessInvestigation(user, investigationId))) {
+        throw new ForbiddenException('Access denied to this investigation');
+      }
+      const where = { investigationId };
+      const [rows, total] = await Promise.all([
+        this.prisma.investigationEntity.findMany({
+          where, orderBy: [{ addedAt: 'desc' }, { id: 'desc' }], take: take + 1,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          include: { entity: { include: { createdBy: { select: { displayName: true } } } } },
+        }),
+        this.prisma.investigationEntity.count({ where }),
+      ]);
+      const page = sliceCursorPage(rows, take);
+      return { ...page, total, items: page.items.map(({ entity, ...link }) => ({
+        ...entity, investigationLink: { notes: link.notes, tags: link.tags, status: link.status, addedAt: link.addedAt },
+      })) };
+    }
+    const where = this.accessControl.entityAccessWhere(user);
+    const [rows, total] = await Promise.all([
+      this.prisma.entity.findMany({
+        where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: take + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        include: { createdBy: { select: { displayName: true } } },
+      }),
+      this.prisma.entity.count({ where }),
+    ]);
+    return { ...sliceCursorPage(rows, take), total };
   }
 
   async findOne(id: string, user: SessionUser) {
